@@ -1,6 +1,7 @@
 <div align="center">
   <h1>⌨️ open-aula-f75</h1>
-  <a href="#compatibility"><img src="https://img.shields.io/badge/macOS-27-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
+  <a href="#compatibility"><img src="https://img.shields.io/badge/macOS-tested-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
+  <a href="#compatibility"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-untested-lightgrey?style=flat-square" alt="Windows and Linux untested"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
   <a href="docs/protocol.md"><img src="https://img.shields.io/badge/link-USB%20%7C%20Bluetooth%20LE-0082FC?style=flat-square&logo=bluetooth&logoColor=white" alt="USB and Bluetooth LE"></a>
   <a href="#why"><img src="https://img.shields.io/badge/official%20driver-not%20required-2ea44f?style=flat-square" alt="No official driver"></a>
@@ -11,7 +12,7 @@
 
 > **Disclaimer:** this is an unofficial, community-developed project. It is not affiliated with, endorsed by, or supported by AULA or Epomaker. All product names and trademarks are the property of their respective owners. Use at your own risk, especially when writing settings.
 
-Command-line tool to configure the **AULA F75** keyboard from macOS, over USB or Bluetooth. The official configuration software is not needed.
+Command-line tool to configure the **AULA F75** keyboard over USB or Bluetooth. It was built for macOS, where no official software exists, and it uses [hidapi](https://github.com/libusb/hidapi), so it should also run on Windows and Linux.
 
 ```
 aula.py  <-- USB (feature reports) or Bluetooth LE (HID reports) -->  AULA F75
@@ -45,6 +46,8 @@ Every write is verified by reading the settings back. The tool uses USB when the
 | Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Reads and writes OK, full reads slow (see [Limitations](#limitations-read-this-first)) |
 | 2.4G dongle | `0x3554:0xFA09` | — | Untested; same protocol as Bluetooth according to the driver |
 
+**Windows and Linux: untested.** The tool only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](#installation)). If you try it, please open an issue.
+
 The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the same driver, but some use a different protocol or settings layout. If you try another one, please open an issue with the model, the output of `aula.py info` and what worked.
 
 ## Limitations (read this first)
@@ -58,7 +61,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 
 ### 1. What you need
 
-- A Mac with Python 3.10 or later.
+- Python 3.10 or later, on macOS (tested), Windows or Linux (untested).
 - The AULA F75, connected with a USB **data** cable (recommended) or paired over Bluetooth.
 
 ### 2. Get the code
@@ -73,6 +76,16 @@ cd open-aula-f75
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+```
+
+On Windows, use `py -m venv .venv` and `.venv\Scripts\pip install -r requirements.txt`, then run the tool with `.venv\Scripts\python aula.py …` wherever this guide says `.venv/bin/python aula.py …`.
+
+On Linux, give your user access to the keyboard's hidraw nodes, then unplug and replug it:
+
+```bash
+echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="258a", ATTRS{idProduct}=="010c", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*3554:FA07*", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-aula-f75.rules
+sudo udevadm control --reload-rules
 ```
 
 ### 4. Check the connection

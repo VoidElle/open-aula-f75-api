@@ -18,7 +18,8 @@ import time
 import hid
 
 # hidapi seizes devices by default on macOS; the keyboard is in use by the system, so open shared.
-ctypes.CDLL(hid.__file__).hid_darwin_set_open_exclusive(0)
+if sys.platform == "darwin":
+    ctypes.CDLL(hid.__file__).hid_darwin_set_open_exclusive(0)
 
 
 def _open(vid, pid, usage_page):
