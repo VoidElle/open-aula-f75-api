@@ -50,7 +50,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 ## Limitations (read this first)
 
 - **No full settings reads over Bluetooth.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost and a full read could take minutes. Over Bluetooth, `get_basic()`, `update()` and backups raise `AulaError`. `info()`, `set_light_effect()`, `set_mac_mode()`, `update_head()` and `restore()` work, because they only read or write the first frame, or only write. Use USB or the 2.4G dongle for the rest. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
-- **Not implemented yet:** effect color, brightness and speed, per-key RGB (custom effect `277`), keymap and macros. The commands are documented in [docs/protocol.md](docs/protocol.md).
+- **Not implemented yet:** polling, sleep, Win lock and brightness setters, effect colors, per-key RGB, keymap and macros. See the [roadmap](ROADMAP.md).
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
 
 ## Installation
@@ -162,6 +162,10 @@ Run them from the repository root, for example `.venv/bin/python examples/info.p
 |---|---|
 | `AulaError: AULA F75 not found (USB, 2.4G or Bluetooth)` | Check the cable is a data cable and the keyboard is in wired mode, that the switch is on 2.4G with the dongle plugged in, or that it is paired and connected over Bluetooth |
 | `AulaError: full settings reads are not supported over Bluetooth` | Use the USB cable or the 2.4G dongle, or `update_head()` for fields in the first 14 bytes |
+
+## Roadmap
+
+- [ROADMAP.md](ROADMAP.md): what is done and what is planned, feature by feature, toward an API that covers everything the official software can change.
 
 ## Protocol
 
