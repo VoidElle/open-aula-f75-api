@@ -1,17 +1,95 @@
-# open-aula-f75
+<div align="center">
+  <h1>⌨️ open-aula-f75</h1>
+  <a href="#compatibility"><img src="https://img.shields.io/badge/macOS-27-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
+  <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
+  <a href="docs/protocol.md"><img src="https://img.shields.io/badge/link-USB%20%7C%20Bluetooth%20LE-0082FC?style=flat-square&logo=bluetooth&logoColor=white" alt="USB and Bluetooth LE"></a>
+  <a href="#why"><img src="https://img.shields.io/badge/official%20driver-not%20required-2ea44f?style=flat-square" alt="No official driver"></a>
+  <br>
+  <a href="https://github.com/VoidElle/open-aula-f75/stargazers"><img src="https://img.shields.io/github/stars/VoidElle/open-aula-f75?style=flat-square" alt="stars"></a>
+  <a href="https://github.com/VoidElle/open-aula-f75/commits/main"><img src="https://img.shields.io/github/last-commit/VoidElle/open-aula-f75?style=flat-square" alt="last commit"></a>
+</div>
 
-Command-line configuration tool for the **AULA F75** keyboard on macOS, where the official
-driver (Windows only) is not available.
+> **Disclaimer:** this is an unofficial, community-developed project. It is not affiliated with, endorsed by, or supported by AULA or Epomaker. All product names and trademarks are the property of their respective owners. Use at your own risk, especially when writing settings.
 
-The protocol was reconstructed from the official AULA web driver. Over USB, a full read or write takes about 20 ms.
-Over Bluetooth it works too, but the firmware drops most frames of long replies, so full reads
-are slow (up to ~2 min).
+Command-line tool to configure the **AULA F75** keyboard from macOS, over USB or Bluetooth. The official configuration software is not needed.
 
-## Setup
+```
+aula.py  <-- USB (feature reports) or Bluetooth LE (HID reports) -->  AULA F75
+```
+
+> [!WARNING]
+> **Take a backup before changing anything.** Every write replaces the keyboard's whole settings block. The tool reads the current block, changes only the requested field and verifies the result by reading it back. Keep a copy anyway: `aula.py backup`.
+
+## Why
+
+The official AULA software only runs on Windows, and its manual says it needs a wired connection. AULA also has a browser-based driver, but it only works in Chrome or Edge and was not tested on macOS. On a Mac you would need a Windows PC or VM just to change the lighting.
+
+The keyboard exposes a vendor HID interface on both USB and Bluetooth. The protocol was reconstructed from the official web driver, so this tool sends the same commands the vendor software sends.
+
+## What works
+
+- **Info:** connection type, battery level, macOS mode, polling level, current light effect.
+- **Light effect:** the 14 effects the official driver offers, plus off and custom. `aula.py light list` shows them.
+- **macOS mode:** the macOS key layout, on or off.
+- **Backup and restore:** the full 128-byte settings block, saved as JSON.
+
+Every write is verified by reading the settings back. The tool uses USB when the cable is connected and falls back to Bluetooth otherwise.
+
+## Compatibility
+
+**Confirmed working on an AULA F75** (device UUID `3298534883533`), macOS 27.2, Python 3.13:
+
+| Connection | VID:PID | Name | Status |
+|---|---|---|---|
+| USB | `0x258A:0x010C` | Gaming Keyboard | Reads and writes OK, about 20 ms per transfer |
+| Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Reads and writes OK, full reads slow (see [Limitations](#limitations-read-this-first)) |
+| 2.4G dongle | `0x3554:0xFA09` | — | Untested; same protocol as Bluetooth according to the driver |
+
+The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the same driver, but some use a different protocol or settings layout. If you try another one, please open an issue with the model, the output of `aula.py info` and what worked.
+
+## Limitations (read this first)
+
+- **Bluetooth reads are slow.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost. Reading the whole settings block means repeating the request until every frame arrives: under a minute to more than two minutes, and sometimes it gives up. Writes are not affected. Use USB to change settings when you can. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
+- **Restore a backup over the connection it was made on.** One byte of the settings block differs between USB and Bluetooth reads.
+- **Not implemented yet:** effect color, brightness and speed, per-key RGB (custom effect `277`), keymap and macros. The commands are documented in [docs/protocol.md](docs/protocol.md).
+- **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.py light list`. The tool refuses the other codes.
+
+## Installation
+
+### 1. What you need
+
+- A Mac with Python 3.10 or later.
+- The AULA F75, connected with a USB **data** cable (recommended) or paired over Bluetooth.
+
+### 2. Get the code
+
+```bash
+git clone https://github.com/VoidElle/open-aula-f75.git
+cd open-aula-f75
+```
+
+### 3. Create the environment
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+```
+
+### 4. Check the connection
+
+```bash
+.venv/bin/python aula.py info
+```
+
+```
+connection: USB  battery: 100%
+mac mode: off  polling: 3  light mode: 1 (always on)
+```
+
+### 5. Take a backup
+
+```bash
+.venv/bin/python aula.py backup backup_usb.json
 ```
 
 ## Usage
@@ -19,34 +97,20 @@ python3 -m venv .venv
 ```bash
 .venv/bin/python aula.py info              # connection, battery, mac mode, polling, light mode
 .venv/bin/python aula.py backup [file]     # save settings (default backup_config.json)
-.venv/bin/python aula.py restore [file]
-.venv/bin/python aula.py light list        # lighting effects
-.venv/bin/python aula.py light <code>
+.venv/bin/python aula.py restore [file]    # write a saved settings block back
+.venv/bin/python aula.py light list        # list lighting effects
+.venv/bin/python aula.py light <code>      # set lighting effect
 .venv/bin/python aula.py mac on|off        # macOS key layout
 ```
 
-The tool uses USB when the cable is connected and falls back to Bluetooth otherwise.
-Every write is verified by reading the settings back.
+### Troubleshooting
 
-Take a backup before changing anything. Restore a backup over the same connection it was made on:
-one byte of the settings block differs between USB and Bluetooth.
+| Symptom | Fix |
+|---|---|
+| `AULA F75 not found (USB or Bluetooth)` | Check the cable is a data cable and the keyboard is in wired mode, or that it is paired and connected over Bluetooth |
+| `could not read settings` over Bluetooth | Frames were lost; run the command again, or connect the USB cable |
+| The keyboard goes dark after `light` | The code is not supported on the F75; pick one from `aula.py light list` |
 
 ## Protocol
 
-| | USB (`0x258A:0x010C`) | Bluetooth (`0x3554:0xFA07`) |
-|---|---|---|
-| Interface | usage page `0xFF00` | usage page `0xFF02` |
-| Transport | feature report `6`, 519 bytes | output/input report `0x13`, 19 bytes |
-| Framing | 7-byte header + data | `[cmd, total, index, len, 14 data, checksum]` |
-| Read settings | `84 00 00 01 00 80` | `44 01 00 10` |
-| Write settings | `04 00 00 01 00 80` + 128 bytes | cmd `04`, 14-byte chunks, each echoed as ack |
-
-The Bluetooth checksum is `(0x13 + sum(bytes[0:18])) % 256`. Both connections use the same 128-byte settings block. See the docstring in `aula.py`.
-
-## Not implemented yet
-
-- Effect color, brightness, speed
-- Per-key RGB (custom mode `277`)
-- Keymap and macros
-
-Unofficial project, not affiliated with AULA or Epomaker. Use at your own risk.
+- [docs/protocol.md](docs/protocol.md): HID interfaces, USB and Bluetooth framing, the command list, the settings block layout, the light effect codes, and the Bluetooth frame-loss behavior.
