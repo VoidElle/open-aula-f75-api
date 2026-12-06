@@ -1,0 +1,15 @@
+"""Set a light effect. Usage: python set_light_effect.py [code]  (no code: list the effects)"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import aula
+
+if len(sys.argv) < 2:
+    for code, name in aula.EFFECTS.items():
+        print(f"{code:4d}  {name}")
+    sys.exit()
+
+with aula.connect() as kb:
+    kb.set_light_effect(int(sys.argv[1]))
+    print("light effect:", kb.info()["light_effect"])

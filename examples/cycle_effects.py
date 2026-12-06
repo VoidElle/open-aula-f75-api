@@ -1,0 +1,27 @@
+"""Show every supported light effect for a few seconds, then put the original settings back.
+
+Usage: python cycle_effects.py [seconds]   (USB recommended: over Bluetooth each step is slow)
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import aula
+
+delay = float(sys.argv[1]) if len(sys.argv) > 1 else 3
+
+with aula.connect() as kb:
+    original = kb.get_basic()
+    if original is None:
+        sys.exit("could not read settings")
+    try:
+        for code, name in aula.EFFECTS.items():
+            data = list(original)
+            data[9:11] = [code >> 8, code & 0xFF]
+            ok = kb.set_basic(data)
+            print(f"{code:4d}  {name:18} {'ok' if ok else 'FAILED'}", flush=True)
+            time.sleep(delay)
+    finally:
+        kb.restore(original)
+        print("original settings restored")
