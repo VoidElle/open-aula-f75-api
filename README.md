@@ -1,5 +1,6 @@
 <div align="center">
-  <h1>⌨️ open-aula-f75</h1>
+  <img src="./assets/banner.png" alt="AULA F75 Open Configurator: lighting and settings without the official driver" width="100%">
+  <br><br>
   <a href="#compatibility"><img src="https://img.shields.io/badge/macOS-tested-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
   <a href="#compatibility"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-untested-lightgrey?style=flat-square" alt="Windows and Linux untested"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
