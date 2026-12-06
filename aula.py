@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""AULA F75 configuration tool for macOS (protocol taken from the official AULA web driver).
+"""Open AULA F75 API: read and change AULA F75 settings over USB or Bluetooth, plus a small CLI
+(protocol taken from the official AULA web driver).
 
 USB  (0x258A:0x010C, "kb_by_v2_wired"):    feature report 6, 519-byte payload = 7-byte header + data.
 BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, index, len, 14 data, checksum],
