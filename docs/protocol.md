@@ -64,6 +64,10 @@ The keyboard also sends unsolicited frames with `cmd = 0x0A`, which are status n
 
 The keyboard sends the reply frames back to back, about 15 ms apart, which is faster than it can push them over BLE. Most frames are lost, and the losses are not random: frames 1–3 and 6 of the settings block arrive in roughly one request out of thirty. Asking for a single frame by index does not work, since the request fields are ignored. The only way to read the whole block is to repeat the request and merge the frames, which takes from under a minute to more than two minutes. Writes are not affected, because each frame is acknowledged on its own. The 2.4G dongle uses the same framing without this loss: a full read of the settings block takes about 50 ms.
 
+### Partial settings writes
+
+A write declared as a one-frame transfer (`04 01 00 0E` + bytes 0–13) updates the first 14 bytes of the settings block and leaves the other 114 untouched (verified with a full read over the 2.4G dongle). A transfer declared with 10 frames that stops after the first one is ignored. This makes it possible to change macOS mode, polling and light effect over Bluetooth without a full read.
+
 ## Settings block
 
 128 bytes, the same layout on both connections.

@@ -5,7 +5,7 @@ USB  (0x258A:0x010C, "kb_by_v2_wired"):    feature report 6, 519-byte payload = 
 2.4G (0x3554:0xFA09, "kb_by_v2_wireless"): same framing as BLE below, without frame loss.
 BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, index, len, 14 data, checksum],
      checksum = (0x13 + sum(bytes[0:18])) % 256. The firmware drops most frames of long replies over BLE,
-     so full reads are slow (~1 min); USB and 2.4G are preferred when available.
+     so full reads are not supported over BLE: only the first 14 bytes are read and written there.
 
 Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=low_latency(3/1)
 [9:11]=light_mode [14]=connection (0 USB, 1 2.4G, 2 BLE) [15]=win_lock [24]=sleep_level [58+2k]=bright,speed of light mode k+1 (34 modes),
@@ -84,13 +84,33 @@ class _Device:
         if not self.set_basic(data):
             raise AulaError("write failed or read-back differs")
 
+    def update_head(self, change):
+        """Like update(), limited to the first 14 bytes (mac mode, polling, light effect).
+        Works over Bluetooth too, since it needs no full read there."""
+        head = self.head()
+        if head is None:
+            raise AulaError("could not read settings")
+        head = list(head)
+        change(head)
+        if len(head) != 14:
+            raise AulaError("refusing to write a malformed settings head")
+        if not self._write_head(head):
+            raise AulaError("write failed or read-back differs")
+
+    def _write_head(self, head):
+        data = self.get_basic()
+        if not valid(data):
+            raise AulaError("could not read settings")
+        data[:14] = head
+        return self.set_basic(data)
+
     def set_light_effect(self, code):
         if code not in EFFECTS:
             raise ValueError(f"effect {code} is not supported on the F75; valid codes: {sorted(EFFECTS)}")
-        self.update(lambda d: d.__setitem__(slice(9, 11), [code >> 8, code & 0xFF]))
+        self.update_head(lambda d: d.__setitem__(slice(9, 11), [code >> 8, code & 0xFF]))
 
     def set_mac_mode(self, on):
-        self.update(lambda d: d.__setitem__(0, 1 if on else 0))
+        self.update_head(lambda d: d.__setitem__(0, 1 if on else 0))
 
     def restore(self, data):
         """Write a block previously returned by get_basic(), over any connection."""
@@ -179,22 +199,22 @@ class Ble(_Device):
             got = {0: self._frames([68, 1, 0, 16], 68, 10, 10).get(0)}
         return got[0]
 
-    def get_basic(self, timeout=120):
-        got = self._frames([68, 1, 0, 16], 68, 10, timeout)
-        return [b for i in range(10) for b in got[i]][:128] if len(got) == 10 else None
+    def get_basic(self):
+        # The firmware drops most frames of long replies over BLE: a full read can take minutes.
+        raise AulaError("full settings reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
-    def set_basic(self, data):
+    def _send_frames(self, cmd, data):
         """Write in 14-byte chunks; the keyboard echoes each frame as ack (driver's send_batch)."""
         chunks = [data[i : i + 14] for i in range(0, len(data), 14)]
         for idx, chunk in enumerate(chunks):
-            p = self._packet([4, len(chunks), idx, len(chunk)] + list(chunk))
+            p = self._packet([cmd, len(chunks), idx, len(chunk)] + list(chunk))
             for _ in range(10):
                 self.h.write([self.REPORT_ID] + p)
                 end = time.time() + 1.5
                 ok = False
                 while time.time() < end:
                     r = self._read(50)
-                    if r and r[0] == 4 and r[1] == len(chunks) and r[2] == idx:
+                    if r and r[0] == cmd and r[1] == len(chunks) and r[2] == idx:
                         ok = r[: self.LEN] == p
                         break
                 if ok:
@@ -202,8 +222,20 @@ class Ble(_Device):
                 time.sleep(0.03)
             else:
                 return False
+        return True
+
+    def set_basic(self, data):
+        if not self._send_frames(4, data):
+            return False
         time.sleep(0.5)
         return self.head() == data[:14]
+
+    def _write_head(self, head):
+        # A one-frame transfer updates bytes 0-13 and leaves the rest of the block untouched.
+        if not self._send_frames(4, head):
+            return False
+        time.sleep(0.3)
+        return self.head() == head
 
 
 class Dongle(Ble):
@@ -212,6 +244,10 @@ class Dongle(Ble):
     PID = 0xFA09
     name = "2.4G"
     CONNECTION = 1
+
+    def get_basic(self, timeout=5):
+        got = self._frames([68, 1, 0, 16], 68, 10, timeout)
+        return [b for i in range(10) for b in got[i]][:128] if len(got) == 10 else None
 
 
 def connect():

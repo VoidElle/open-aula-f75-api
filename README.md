@@ -40,7 +40,7 @@ Every write is verified by reading the settings back. `connect()` picks USB firs
 | Connection | VID:PID | Name | Status |
 |---|---|---|---|
 | USB | `0x258A:0x010C` | Gaming Keyboard | Reads and writes OK, about 20 ms per transfer |
-| Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Reads and writes OK, full reads slow (see [Limitations](#limitations-read-this-first)) |
+| Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Info, light effect and macOS mode OK; no full settings reads (see [Limitations](#limitations-read-this-first)) |
 | 2.4G dongle | `0x3554:0xFA09` | 2.4G Wireless Receiver | Reads and writes OK, about 50 ms for a full read (same protocol as Bluetooth, no frame loss) |
 
 **Windows and Linux: untested.** The library only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](#installation)). If you try it, please open an issue.
@@ -49,7 +49,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 
 ## Limitations (read this first)
 
-- **Bluetooth reads are slow.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost. Reading the whole settings block means repeating the request until every frame arrives: under a minute to more than two minutes, and sometimes it gives up. Writes are not affected. Use USB or the 2.4G dongle when you can. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
+- **No full settings reads over Bluetooth.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost and a full read could take minutes. Over Bluetooth, `get_basic()`, `update()` and backups raise `AulaError`. `info()`, `set_light_effect()`, `set_mac_mode()`, `update_head()` and `restore()` work, because they only read or write the first frame, or only write. Use USB or the 2.4G dongle for the rest. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
 - **Not implemented yet:** effect color, brightness and speed, per-key RGB (custom effect `277`), keymap and macros. The commands are documented in [docs/protocol.md](docs/protocol.md).
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
 
@@ -127,8 +127,9 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 | `kb.info()` | Connection, battery, macOS mode, polling level and light effect. Fast on both connections |
 | `kb.set_light_effect(code)` | Sets a light effect from `EFFECTS`. Raises `ValueError` for codes the F75 does not support |
 | `kb.set_mac_mode(on)` | Turns the macOS key layout on or off |
-| `kb.update(change)` | Reads the settings block, calls `change(data)` to edit it in place, writes it back and verifies it |
-| `kb.get_basic()` | Full 128-byte settings block, or `None` if it could not be read (slow over Bluetooth) |
+| `kb.update(change)` | Reads the settings block, calls `change(data)` to edit it in place, writes it back and verifies it. Not over Bluetooth |
+| `kb.update_head(change)` | Same, limited to the first 14 bytes (macOS mode, polling, light effect). Works on every connection |
+| `kb.get_basic()` | Full 128-byte settings block, or `None` if it could not be read. Raises `AulaError` over Bluetooth |
 | `kb.restore(data)` | Writes back a block returned by `get_basic()`, also one saved over another connection |
 | `kb.set_basic(data)` | Low-level write; returns `True` if the read-back matches |
 | `kb.battery()`, `kb.head()` | Battery level in %, first 14 bytes of the settings block |
@@ -160,7 +161,7 @@ Run them from the repository root, for example `.venv/bin/python examples/info.p
 | Symptom | Fix |
 |---|---|
 | `AulaError: AULA F75 not found (USB, 2.4G or Bluetooth)` | Check the cable is a data cable and the keyboard is in wired mode, that the switch is on 2.4G with the dongle plugged in, or that it is paired and connected over Bluetooth |
-| `AulaError: could not read settings` over Bluetooth | Frames were lost; try again, or use the USB cable or the 2.4G dongle |
+| `AulaError: full settings reads are not supported over Bluetooth` | Use the USB cable or the 2.4G dongle, or `update_head()` for fields in the first 14 bytes |
 
 ## Protocol
 
