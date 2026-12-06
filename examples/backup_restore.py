@@ -1,7 +1,7 @@
 """Save the settings block to a JSON file, or write it back.
 
 Usage: python backup_restore.py backup|restore [file]   (default file: backup.json)
-Restore a backup over the same connection (USB or Bluetooth) it was made on.
+A backup made over one connection (USB, 2.4G, Bluetooth) can be restored over any other.
 """
 import json
 import os
@@ -25,7 +25,5 @@ with aula.connect() as kb:
     else:
         with open(path) as f:
             saved = json.load(f)
-        if saved.get("connection", kb.name) != kb.name:
-            sys.exit(f"backup was made over {saved['connection']}, keyboard is on {kb.name}")
         kb.restore(saved["basic"])
         print("restored", path)

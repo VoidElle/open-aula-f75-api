@@ -10,7 +10,7 @@ The driver calls the two variants `kb_by_v2_wired` (USB) and `kb_by_v2_wireless`
 |---|---|---|---|
 | USB | `0x258A:0x010C` ("Gaming Keyboard") | usage page `0xFF00`, usage `0x01` | feature report `6`, 519 bytes |
 | Bluetooth LE | `0x3554:0xFA07` ("AULA-F75 5.0 KB") | usage page `0xFF02`, usage `0x02` | output and input report `0x13`, 19 bytes |
-| 2.4G dongle (untested) | `0x3554:0xFA09` | — | same as Bluetooth |
+| 2.4G dongle | `0x3554:0xFA09` ("2.4G Wireless Receiver") | usage page `0xFF02`, usage `0x02` (interface 1) | same as Bluetooth |
 
 On macOS, hidapi seizes devices by default, and opening the keyboard then fails because the system already holds it. Call `hid_darwin_set_open_exclusive(0)` before opening.
 
@@ -29,7 +29,7 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 
 The driver waits 100 ms after a write. A full read or write takes about 20 ms.
 
-## Bluetooth framing
+## Wireless framing (Bluetooth and 2.4G)
 
 Every packet, in both directions, is 19 bytes:
 
@@ -62,7 +62,7 @@ The keyboard also sends unsolicited frames with `cmd = 0x0A`, which are status n
 
 ### Frame loss on long replies
 
-The keyboard sends the reply frames back to back, about 15 ms apart, which is faster than it can push them over BLE. Most frames are lost, and the losses are not random: frames 1–3 and 6 of the settings block arrive in roughly one request out of thirty. Asking for a single frame by index does not work, since the request fields are ignored. The only way to read the whole block is to repeat the request and merge the frames, which takes from under a minute to more than two minutes. Writes are not affected, because each frame is acknowledged on its own.
+The keyboard sends the reply frames back to back, about 15 ms apart, which is faster than it can push them over BLE. Most frames are lost, and the losses are not random: frames 1–3 and 6 of the settings block arrive in roughly one request out of thirty. Asking for a single frame by index does not work, since the request fields are ignored. The only way to read the whole block is to repeat the request and merge the frames, which takes from under a minute to more than two minutes. Writes are not affected, because each frame is acknowledged on its own. The 2.4G dongle uses the same framing without this loss: a full read of the settings block takes about 50 ms.
 
 ## Settings block
 
@@ -74,7 +74,7 @@ The keyboard sends the reply frames back to back, about 15 ms apart, which is fa
 | 1 | polling level |
 | 3 | low latency (`3` = on, `1` = off) |
 | 9–10 | light effect, big endian |
-| 14 | differs between USB and Bluetooth reads, probably the connection type |
+| 14 | current connection: `0` USB, `1` 2.4G, `2` Bluetooth |
 | 15 | Win key lock (`1` = locked) |
 | 24 | sleep level |
 | 56–57 | `0x83 0xFF` (the driver writes `0xFF 0xFF`) |

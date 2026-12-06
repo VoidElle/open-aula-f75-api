@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="./assets/banner.png" alt="Open AULA F75 API: Python API for lighting and settings, over USB and Bluetooth" width="100%">
+  <img src="./assets/banner.png" alt="Open AULA F75 API: Python API for lighting and settings, over USB, 2.4G and Bluetooth" width="100%">
   <br><br>
   <a href="#compatibility"><img src="https://img.shields.io/badge/macOS-tested-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
   <a href="#compatibility"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-untested-lightgrey?style=flat-square" alt="Windows and Linux untested"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
-  <a href="docs/protocol.md"><img src="https://img.shields.io/badge/link-USB%20%7C%20Bluetooth%20LE-0082FC?style=flat-square&logo=bluetooth&logoColor=white" alt="USB and Bluetooth LE"></a>
+  <a href="docs/protocol.md"><img src="https://img.shields.io/badge/link-USB%20%7C%202.4G%20%7C%20Bluetooth%20LE-0082FC?style=flat-square&logo=bluetooth&logoColor=white" alt="USB, 2.4G and Bluetooth LE"></a>
   <a href="#why"><img src="https://img.shields.io/badge/official%20driver-not%20required-2ea44f?style=flat-square" alt="No official driver"></a>
   <br>
   <a href="https://github.com/VoidElle/open-aula-f75-api/stargazers"><img src="https://img.shields.io/github/stars/VoidElle/open-aula-f75-api?style=flat-square" alt="stars"></a>
@@ -13,7 +13,7 @@
 
 > **Disclaimer:** this is an unofficial, community-developed project. It is not affiliated with, endorsed by, or supported by AULA or Epomaker. All product names and trademarks are the property of their respective owners. Use at your own risk, especially when writing settings.
 
-Python API library to read and change the settings of the **AULA F75** keyboard over USB or Bluetooth. It was built for macOS, where no official software exists, and it uses [hidapi](https://github.com/libusb/hidapi), so it should also run on Windows and Linux.
+Python API library to read and change the settings of the **AULA F75** keyboard over USB, the 2.4G dongle or Bluetooth. It was built for macOS, where no official software exists, and it uses [hidapi](https://github.com/libusb/hidapi), so it should also run on Windows and Linux.
 
 > [!WARNING]
 > **Take a backup before changing anything.** Every write replaces the keyboard's whole settings block. The high-level methods read the current block, change only the requested field and verify the result by reading it back. Keep a copy anyway: see [`examples/backup_restore.py`](examples/backup_restore.py).
@@ -22,7 +22,7 @@ Python API library to read and change the settings of the **AULA F75** keyboard 
 
 The official AULA software only runs on Windows, and its manual says it needs a wired connection. AULA also has a browser-based driver, but it only works in Chrome or Edge and was not tested on macOS. On a Mac you would need a Windows PC or VM just to change the lighting.
 
-The keyboard exposes a vendor HID interface on both USB and Bluetooth. The protocol was reconstructed from the official web driver, so this library sends the same commands the vendor software sends.
+The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The protocol was reconstructed from the official web driver, so this library sends the same commands the vendor software sends.
 
 ## What works
 
@@ -31,7 +31,7 @@ The keyboard exposes a vendor HID interface on both USB and Bluetooth. The proto
 - **macOS mode:** the macOS key layout, on or off.
 - **Backup and restore:** the full 128-byte settings block, saved as JSON.
 
-Every write is verified by reading the settings back. `connect()` uses USB when the cable is connected and falls back to Bluetooth otherwise.
+Every write is verified by reading the settings back. `connect()` picks USB first, then the 2.4G dongle, then Bluetooth.
 
 ## Compatibility
 
@@ -41,7 +41,7 @@ Every write is verified by reading the settings back. `connect()` uses USB when 
 |---|---|---|---|
 | USB | `0x258A:0x010C` | Gaming Keyboard | Reads and writes OK, about 20 ms per transfer |
 | Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Reads and writes OK, full reads slow (see [Limitations](#limitations-read-this-first)) |
-| 2.4G dongle | `0x3554:0xFA09` | — | Untested; same protocol as Bluetooth according to the driver |
+| 2.4G dongle | `0x3554:0xFA09` | 2.4G Wireless Receiver | Reads and writes OK, about 50 ms for a full read (same protocol as Bluetooth, no frame loss) |
 
 **Windows and Linux: untested.** The library only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](#installation)). If you try it, please open an issue.
 
@@ -49,8 +49,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 
 ## Limitations (read this first)
 
-- **Bluetooth reads are slow.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost. Reading the whole settings block means repeating the request until every frame arrives: under a minute to more than two minutes, and sometimes it gives up. Writes are not affected. Use USB to change settings when you can. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
-- **Restore a backup over the connection it was made on.** One byte of the settings block differs between USB and Bluetooth reads.
+- **Bluetooth reads are slow.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost. Reading the whole settings block means repeating the request until every frame arrives: under a minute to more than two minutes, and sometimes it gives up. Writes are not affected. Use USB or the 2.4G dongle when you can. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
 - **Not implemented yet:** effect color, brightness and speed, per-key RGB (custom effect `277`), keymap and macros. The commands are documented in [docs/protocol.md](docs/protocol.md).
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
 
@@ -59,7 +58,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 ### 1. What you need
 
 - Python 3.10 or later, on macOS (tested), Windows or Linux (untested).
-- The AULA F75, connected with a USB **data** cable (recommended) or paired over Bluetooth.
+- The AULA F75, connected with a USB **data** cable, the 2.4G dongle, or paired over Bluetooth.
 
 ### 2. Get the code
 
@@ -111,7 +110,7 @@ effect name   always on
 ```python
 import aula
 
-with aula.connect() as kb:          # USB if the cable is connected, Bluetooth otherwise
+with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     print(kb.info())                # {'connection': 'USB', 'battery': 100, 'mac_mode': False, ...}
     kb.set_light_effect(3)          # rainbow, see aula.EFFECTS
     kb.set_mac_mode(True)
@@ -123,14 +122,14 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 
 | Member | Description |
 |---|---|
-| `connect()` | Opens the keyboard over USB, or Bluetooth if no cable is connected. Raises `AulaError` if neither is found. Use it as a context manager, or call `close()` |
-| `kb.name` | `"USB"` or `"Bluetooth"` |
+| `connect()` | Opens the keyboard over USB, the 2.4G dongle or Bluetooth, in this order. Raises `AulaError` if none is found. Use it as a context manager, or call `close()` |
+| `kb.name` | `"USB"`, `"2.4G"` or `"Bluetooth"` |
 | `kb.info()` | Connection, battery, macOS mode, polling level and light effect. Fast on both connections |
 | `kb.set_light_effect(code)` | Sets a light effect from `EFFECTS`. Raises `ValueError` for codes the F75 does not support |
 | `kb.set_mac_mode(on)` | Turns the macOS key layout on or off |
 | `kb.update(change)` | Reads the settings block, calls `change(data)` to edit it in place, writes it back and verifies it |
 | `kb.get_basic()` | Full 128-byte settings block, or `None` if it could not be read (slow over Bluetooth) |
-| `kb.restore(data)` | Writes back a block returned by `get_basic()` |
+| `kb.restore(data)` | Writes back a block returned by `get_basic()`, also one saved over another connection |
 | `kb.set_basic(data)` | Low-level write; returns `True` if the read-back matches |
 | `kb.battery()`, `kb.head()` | Battery level in %, first 14 bytes of the settings block |
 | `EFFECTS` | Light effect codes supported by the F75, with names |
@@ -151,7 +150,7 @@ with aula.connect() as kb:
 | [`examples/info.py`](examples/info.py) | Prints connection, battery, macOS mode, polling level and current light effect |
 | [`examples/set_light_effect.py`](examples/set_light_effect.py) | Lists the light effects, or sets one: `set_light_effect.py 3` |
 | [`examples/mac_mode.py`](examples/mac_mode.py) | Turns the macOS key layout on or off: `mac_mode.py on` |
-| [`examples/backup_restore.py`](examples/backup_restore.py) | Saves the settings block to JSON and writes it back, refusing a backup made over the other connection |
+| [`examples/backup_restore.py`](examples/backup_restore.py) | Saves the settings block to JSON and writes it back, over any connection |
 | [`examples/cycle_effects.py`](examples/cycle_effects.py) | Shows every light effect for a few seconds, then restores the original settings |
 
 Run them from the repository root, for example `.venv/bin/python examples/info.py`.
@@ -160,9 +159,9 @@ Run them from the repository root, for example `.venv/bin/python examples/info.p
 
 | Symptom | Fix |
 |---|---|
-| `AulaError: AULA F75 not found (USB or Bluetooth)` | Check the cable is a data cable and the keyboard is in wired mode, or that it is paired and connected over Bluetooth |
-| `AulaError: could not read settings` over Bluetooth | Frames were lost; try again, or connect the USB cable |
+| `AulaError: AULA F75 not found (USB, 2.4G or Bluetooth)` | Check the cable is a data cable and the keyboard is in wired mode, that the switch is on 2.4G with the dongle plugged in, or that it is paired and connected over Bluetooth |
+| `AulaError: could not read settings` over Bluetooth | Frames were lost; try again, or use the USB cable or the 2.4G dongle |
 
 ## Protocol
 
-- [docs/protocol.md](docs/protocol.md): HID interfaces, USB and Bluetooth framing, the command list, the settings block layout, the light effect codes, and the Bluetooth frame-loss behavior.
+- [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block layout, the light effect codes, and the Bluetooth frame-loss behavior.

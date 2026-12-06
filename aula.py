@@ -1,13 +1,14 @@
-"""Open AULA F75 API: read and change AULA F75 settings over USB or Bluetooth
+"""Open AULA F75 API: read and change AULA F75 settings over USB, 2.4G or Bluetooth
 (protocol taken from the official AULA web driver).
 
 USB  (0x258A:0x010C, "kb_by_v2_wired"):    feature report 6, 519-byte payload = 7-byte header + data.
+2.4G (0x3554:0xFA09, "kb_by_v2_wireless"): same framing as BLE below, without frame loss.
 BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, index, len, 14 data, checksum],
      checksum = (0x13 + sum(bytes[0:18])) % 256. The firmware drops most frames of long replies over BLE,
-     so full reads are slow (~1 min); USB is preferred whenever the cable is plugged in.
+     so full reads are slow (~1 min); USB and 2.4G are preferred when available.
 
 Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=low_latency(3/1)
-[9:11]=light_mode [15]=win_lock [24]=sleep_level [58+2k]=bright,speed of light mode k+1 (34 modes),
+[9:11]=light_mode [14]=connection (0 USB, 1 2.4G, 2 BLE) [15]=win_lock [24]=sleep_level [58+2k]=bright,speed of light mode k+1 (34 modes),
 [126:128]=0x5A 0xA5.
 """
 import ctypes
@@ -92,10 +93,12 @@ class _Device:
         self.update(lambda d: d.__setitem__(0, 1 if on else 0))
 
     def restore(self, data):
-        """Write a block previously returned by get_basic()."""
+        """Write a block previously returned by get_basic(), over any connection."""
         if not valid(data):
             raise AulaError("refusing to write a malformed settings block")
-        if not self.set_basic(list(data)):
+        data = list(data)
+        data[14] = self.CONNECTION  # the backup may come from another connection
+        if not self.set_basic(data):
             raise AulaError("write failed or read-back differs")
 
 
@@ -103,6 +106,7 @@ class Usb(_Device):
     VID, PID, USAGE_PAGE = 0x258A, 0x010C, 0xFF00
     REPORT_ID, LEN = 6, 519
     name = "USB"
+    CONNECTION = 0  # settings byte 14
 
     def __init__(self, h):
         self.h = h
@@ -134,6 +138,7 @@ class Ble(_Device):
     VID, PID, USAGE_PAGE = 0x3554, 0xFA07, 0xFF02
     REPORT_ID, LEN = 0x13, 19
     name = "Bluetooth"
+    CONNECTION = 2
 
     def __init__(self, h):
         self.h = h
@@ -201,10 +206,24 @@ class Ble(_Device):
         return self.head() == data[:14]
 
 
+class Dongle(Ble):
+    """2.4G receiver: same protocol as Bluetooth, but no frame loss (a full read takes ~50 ms)."""
+
+    PID = 0xFA09
+    name = "2.4G"
+    CONNECTION = 1
+
+
 def connect():
-    """Open the keyboard over USB, or over Bluetooth if no cable is connected."""
-    for cls in (Usb, Ble):
+    """Open the keyboard over USB, then the 2.4G dongle, then Bluetooth."""
+    for cls in (Usb, Dongle, Ble):
         h = _open(cls.VID, cls.PID, cls.USAGE_PAGE)
-        if h:
-            return cls(h)
-    raise AulaError("AULA F75 not found (USB or Bluetooth)")
+        if not h:
+            continue
+        kb = cls(h)
+        # the dongle stays plugged in when the keyboard is off or on another connection
+        if cls is Dongle and not kb._frames([5, 1, 0, 0], 5, 1, 1):
+            kb.close()
+            continue
+        return kb
+    raise AulaError("AULA F75 not found (USB, 2.4G or Bluetooth)")
