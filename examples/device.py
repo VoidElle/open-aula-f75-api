@@ -23,19 +23,22 @@ if args[:1] == ["factory-reset"]:
     print(WARNING)
     if args[1:] != [FLAG]:
         sys.exit(f"Not reset. To do it, run: python device.py factory-reset {FLAG}")
-with aula.connect() as kb:
-    if not args:
-        level, status = kb.battery_status()
-        print(f"connection {kb.name}\nbattery    {level}%\nstatus     {status}")
-    elif args[0] == "listen" and len(args) <= 2:
-        seconds = float(args[1]) if len(args) == 2 else 60
-        print(f"listening {seconds:g} s on {kb.name}...")
-        end = time.time() + seconds
-        while time.time() < end:
-            note = kb.notification(end - time.time())
-            if note:
-                print(time.strftime("%X"), note)
-    elif args[0] == "factory-reset":
-        print("ok" if kb.factory_reset(0, confirm=True) else "no answer")
-    else:
-        sys.exit(__doc__)
+if args and not (args[0] == "listen" and len(args) <= 2 or args[0] == "factory-reset"):
+    sys.exit(__doc__)
+try:
+    with aula.connect() as kb:
+        if not args:
+            level, status = kb.battery_status()
+            print(f"connection {kb.name}\nbattery    {level}%\nstatus     {status}")
+        elif args[0] == "listen":
+            seconds = float(args[1]) if len(args) == 2 else 60
+            print(f"listening {seconds:g} s on {kb.name}...")
+            end = time.time() + seconds
+            while time.time() < end:
+                note = kb.notification(end - time.time())
+                if note:
+                    print(time.strftime("%X"), note)
+        else:
+            print("ok" if kb.factory_reset(0, confirm=True) else "no answer")
+except aula.AulaError as e:
+    sys.exit(f"error: {e}")

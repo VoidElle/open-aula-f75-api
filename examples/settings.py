@@ -8,7 +8,8 @@ Usage: python settings.py                       print every setting (USB or 2.4G
        python settings.py brightness 1 4        effect code, level 1-4
        python settings.py speed 1 4             effect code, level 1-4
        python settings.py multicolor 1 on|off   built-in colors or the effect's own color
-Changes also work over Bluetooth (untested there); fields after byte 13 can take a minute.
+Changes also work over Bluetooth (untested there); Win lock, sleep timer and the brightness and speed of effects
+15-17 sit in frames that arrive rarely there, so changing them can take a minute.
 """
 import os
 import sys
@@ -30,12 +31,15 @@ setters = {
 if args and (args[0] not in setters or len(args) < 2):
     sys.exit(__doc__)
 
-with aula.connect() as kb:
-    if args:
-        setters[args[0]](kb)
-        print("ok")
-        sys.exit()
-    s = kb.settings()
+try:
+    with aula.connect() as kb:
+        if args:
+            setters[args[0]](kb)
+            print("ok")
+            sys.exit()
+        s = kb.settings()
+except aula.AulaError as e:
+    sys.exit(f"error: {e}")
 
 for key in ("mac_mode", "polling_rate", "low_latency", "light_effect", "win_lock", "sleep_timer"):
     print(f"{key:13} {getattr(s, key)}")

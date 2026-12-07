@@ -10,6 +10,9 @@ if len(sys.argv) < 2:
         print(f"{code:4d}  {name}")
     sys.exit()
 
-with aula.connect() as kb:
-    kb.set_light_effect(int(sys.argv[1]))
-    print("light effect:", kb.info()["light_effect"])
+try:
+    with aula.connect() as kb:
+        kb.set_light_effect(int(sys.argv[1]))
+        print("light effect:", kb.info()["light_effect"])
+except aula.AulaError as e:
+    sys.exit(f"error: {e}")

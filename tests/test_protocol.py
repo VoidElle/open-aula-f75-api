@@ -40,6 +40,25 @@ def test_usb_header_and_size():
     assert len(kb.h.features[0]) == 520 and kb.h.features[0][:7] == [6, 0x84, 0, 0, 1, 0, 0x80]
 
 
+def test_head_asks_only_for_frame_0():
+    kb = aula.Ble(FakeHid())
+    kb.h.write = lambda data: kb.h.reports.append(frame(0x44, 10, 0, 14, *range(14)))  # frames 1-9 lost
+    assert kb.head() == list(range(14))
+
+
+def test_frames_honours_its_timeout(monkeypatch):
+    clock = iter(range(1000))
+    monkeypatch.setattr(aula.time, "time", lambda: next(clock) / 10)  # 0.1 s per call
+    kb = aula.Ble(FakeHid())
+    assert kb._frames([0x44, 1, 0, 16], 0x44, 10, 1) == {} and next(clock) < 30
+
+
+def test_reads_drop_late_frames_of_an_earlier_reply():
+    kb = dongle()
+    kb.h.reports += [frame(0x41, 36, i, 14, *[0xEE] * 14) for i in range(30, 36)]  # the tail of another layer
+    assert kb.get_keymap(0) == kb.h.mem["keymap"][0]
+
+
 def test_connect_order(monkeypatch):
     devices = {aula.Dongle.PID: FakeWireless(online=False), aula.Ble.PID: FakeWireless()}
     monkeypatch.setattr(aula, "_open", lambda vid, pid, page: devices.get(pid) if vid == 0x3554 else None)
@@ -139,12 +158,100 @@ def test_restore_sets_the_connection_byte():
     assert changed(settings_block(), kb.h.mem["settings"]) == {24: 20} and backup[14] == 0
     with pytest.raises(aula.AulaError):
         kb.restore(backup[:127])
+    kb.restore(tuple(backup))  # restore() takes any sequence
+
+
+def test_valid():
+    assert aula.valid(settings_block()) and aula.valid(tuple(settings_block()))
+    for bad in (settings_block()[:127], [True] + settings_block()[1:], [256] + settings_block()[1:],
+                [-1] + settings_block()[1:], [1.0] + settings_block()[1:], settings_block()[:126] + [0, 0], None):
+        assert not aula.valid(bad)
+
+
+@pytest.mark.parametrize("make", [usb, dongle, lambda: aula.Ble(FakeWireless())])
+def test_set_basic_refuses_malformed_blocks(make):
+    kb = make()
+    for bad in (settings_block()[:127], [True] + settings_block()[1:], settings_block()[:126] + [0, 0]):
+        with pytest.raises(aula.AulaError):
+            kb.set_basic(bad)
+    assert kb.h.mem["settings"] == settings_block() and not kb.h.writes[1:]
+
+
+def test_dongle_set_basic_verifies_the_whole_block():
+    kb = dongle()
+    write = kb.h.write
+
+    def drop_byte_100(data):  # a keyboard that does not store byte 100
+        write(data)
+        kb.h.mem["settings"][100] = 4
+
+    kb.h.write = drop_byte_100
+    block = settings_block()
+    assert kb.set_basic(block)
+    block[100] = 1
+    assert not kb.set_basic(block)
+
+
+# Bluetooth one-frame writes and the keyboard's shared write buffer
+
+
+def test_bluetooth_one_frame_write_refuses_after_another_write():
+    kb = aula.Ble(FakeWireless())
+    kb.fill((1, 2, 3))
+    for setter in (lambda: kb.set_light_effect(277), lambda: kb.set_sleep_timer(60), lambda: kb.set_mac_mode(True)):
+        with pytest.raises(aula.AulaError, match="restore"):
+            setter()
+    assert kb.h.mem["settings"] == settings_block()  # nothing stale was stored
+
+
+def test_bluetooth_setters_work_after_a_settings_write():
+    kb = aula.Ble(FakeWireless())
+    kb.set_light_effect(277)  # before fill(): safe
+    kb.fill((1, 2, 3))
+    kb.restore(settings_block())
+    kb.set_light_effect(277)
+    kb.set_win_lock(True)
+    assert changed(settings_block(), kb.h.mem["settings"]) == {9: 1, 10: 0x15, 14: 2, 15: 1}
+
+
+def test_bluetooth_failed_write_leaves_the_buffer_unknown(monkeypatch):
+    clock = iter(range(10**6))
+    monkeypatch.setattr(aula.time, "time", lambda: next(clock) / 10)  # skip the 1.5 s waits for an echo
+    kb = aula.Ble(FakeWireless())
+    kb.h.write = lambda data: None  # no echo
+    assert not kb.set_key_planes([0] * 378)
+    assert kb._last_write == -1
+    del kb.h.write
+    with pytest.raises(aula.AulaError, match="restore"):
+        kb.set_mac_mode(True)
+
+
+def test_bluetooth_detects_a_stale_buffer_from_an_earlier_session():
+    kb = aula.Ble(FakeWireless(buffer=[i % 256 for i in range(512)]))  # per-key planes written before connecting
+    with pytest.raises(aula.AulaError, match="stale"):
+        kb.set_mac_mode(True)
+
+
+def test_fake_one_frame_write_patches_the_last_write_buffer():
+    kb = dongle()
+    kb.fill((1, 2, 3))
+    assert kb._send_frames(4, [0] * 14, 1)  # what Ble._patch would send, without its guard
+    assert kb.h.mem["settings"][:14] == kb.h.mem["planes"][:14] != settings_block()[:14]
 
 
 # Color table
 
 
-@pytest.mark.parametrize("make", [usb, dongle])
+def test_usb_color_table_refuses():
+    kb = usb()
+    for call in (kb.get_color_table, lambda: kb.set_color_table([0] * 512), lambda: kb.get_effect_color(1),
+                 lambda: kb.set_effect_color(1, (1, 2, 3))):
+        with pytest.raises(aula.AulaError, match="USB"):
+            call()
+    assert not [f for f in kb.h.features if f[1] in (0x0A, 0x8A)]
+
+
+@pytest.mark.parametrize("make", [dongle])
 def test_effect_colors(make):
     kb = make()
     assert kb.get_effect_color(1) == (21, 22, 23)  # effect k at 21k

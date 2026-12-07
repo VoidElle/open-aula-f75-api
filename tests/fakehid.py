@@ -58,15 +58,20 @@ def memory():
 
 class FakeWireless(FakeHid):
     """The keyboard behind the 2.4G dongle or over Bluetooth (report 0x13, 19-byte frames). Every frame written must
-    carry a valid checksum. With prefix=True, input reports start with the report id, as on macOS."""
+    carry a valid checksum. With prefix=True, input reports start with the report id, as on macOS.
+
+    Like the firmware, it keeps the last write transfer of any command in one buffer: each written frame patches the
+    buffer, and the frame with index total - 1 stores the whole buffer in the target region. Reads leave it alone.
+    `buffer` (default: the settings block) is what the buffer holds at connect, left by an earlier session."""
 
     READS = {0x44: ("settings", 10), 0x49: ("colors", 35), 0x42: ("planes", 27), 0x41: ("keymap", 36),
              0x43: ("macros", 37), 0x4A: ("battery", 1), 0x05: ("hello", 1)}
     WRITES = {4: "settings", 9: "colors", 2: "planes", 1: "keymap", 3: "macros"}
 
-    def __init__(self, prefix=False, online=True):
+    def __init__(self, prefix=False, online=True, buffer=None):
         super().__init__()
         self.mem, self.prefix, self.online = memory(), prefix, online
+        self.buffer = list(buffer or self.mem["settings"]) + [0] * 518
 
     def _region(self, name, flag):
         """(bytes, base offset) of a memory region; `flag` is the layer or the macro page."""
@@ -93,10 +98,12 @@ class FakeWireless(FakeHid):
                 chunk = list(region[base + 14 * i : base + 14 * i + 14])
                 self.reports.append(frame(cmd, n, i, 14, *chunk + [0] * (14 - len(chunk))))
         elif cmd in self.WRITES:
-            region, base = self._region(self.WRITES[cmd], length >> 4)
-            o = base + 14 * idx
-            chunk = p[4 : 4 + (length & 0x0F)][: max(0, len(region) - o)]  # padding past the region is dropped
-            region[o : o + len(chunk)] = chunk
+            chunk = p[4 : 4 + (length & 0x0F)]
+            self.buffer[14 * idx : 14 * idx + len(chunk)] = chunk
+            if idx == total - 1:
+                region, base = self._region(self.WRITES[cmd], length >> 4)
+                n = min(512, len(region) - base)  # padding past the region is dropped
+                region[base : base + n] = self.buffer[:n]
             self.reports.append(list(p))  # the keyboard echoes each frame
         elif cmd == 6:
             self.reports.append(frame(6, 1, 0, 0))

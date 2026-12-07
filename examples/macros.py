@@ -16,21 +16,26 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import open_aula_f75_api as aula
 
 args = sys.argv[1:]
-with aula.connect() as kb:
-    if not args:
-        for slot, (name, events) in enumerate(kb.macros()):
-            print(slot, name, " ".join(f"{key} {action} {delay}ms" for key, action, delay in events))
-    elif args[0] == "write" and len(args) > 1:
-        text = " ".join(args[1:])
-        keys = ["SPACE" if c == " " else c.upper() for c in text]
-        kb.set_macros([(text, [(k, a, 20) for k in keys for a in ("down", "up")])])
-        print("ok")
-    elif args == ["clear"]:
-        kb.set_macros([])
-        print("ok")
-    elif args[0] == "assign" and 4 <= len(args) <= 6:
-        layer, key, slot = int(args[1]), args[2].upper(), int(args[3])
-        kb.assign_macro(layer, key, slot, *args[4:5], *map(int, args[5:6]))
-        print("ok")
-    else:
-        sys.exit(__doc__)
+if not (not args or args[0] == "write" and len(args) > 1 or args == ["clear"]
+        or args[0] == "assign" and 4 <= len(args) <= 6 and all(a.isdigit() for a in args[1:2] + args[3:4] + args[5:])):
+    sys.exit(__doc__)
+
+try:
+    with aula.connect() as kb:
+        if not args:
+            for slot, (name, events) in enumerate(kb.macros()):
+                print(slot, name, " ".join(f"{key} {action} {delay}ms" for key, action, delay in events))
+        elif args[0] == "write":
+            text = " ".join(args[1:])
+            keys = ["SPACE" if c == " " else c.upper() for c in text]
+            kb.set_macros([(text, [(k, a, 20) for k in keys for a in ("down", "up")])])
+            print("ok")
+        elif args == ["clear"]:
+            kb.set_macros([])
+            print("ok")
+        else:
+            layer, key, slot = int(args[1]), args[2].upper(), int(args[3])
+            kb.assign_macro(layer, key, slot, *args[4:5], *map(int, args[5:6]))
+            print("ok")
+except aula.AulaError as e:
+    sys.exit(f"error: {e}")

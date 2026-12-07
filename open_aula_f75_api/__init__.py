@@ -9,8 +9,9 @@ BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, 
      checksum = (0x13 + sum(bytes[0:18])) % 256. The firmware drops most frames of long replies over BLE,
      so full reads are not supported over BLE. Frame k of a settings write can be sent alone as the last frame
      of a (k+1)-frame transfer: it updates only bytes 14k..14k+13, so over BLE single fields are changed by
-     reading and writing just the frames that hold them. This works only while the last transfer the keyboard
-     received was a settings write: after a color table or per-key write it stores a stale settings block instead.
+     reading and writing just the frames that hold them. The keyboard keeps the last write transfer of any command
+     in one buffer, patches a one-frame write into it and stores the whole buffer, so this works only while the
+     last write it received was a settings write: after any other write it stores stale bytes as settings.
      The keyboard and dongle also send unsolicited 0x0A frames (data byte 0 = type: 2 online/offline, 5 battery);
      reads queue them for notification().
 
@@ -21,6 +22,7 @@ Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=lo
 
 Color table (512 bytes): 7 RGB presets (red, green, blue, yellow, magenta, cyan, white) per effect, effect k at
 [21k:21k+21]; the first preset is the effect's own color. Wireless reads return only the first 490 bytes.
+Over USB the driver's read offset is ambiguous, so the library refuses color table reads and writes there.
 
 Per-key colors of the custom effect (378 bytes): three 126-byte planes R, G, B; the key with light position p
 has its color at [p-8], [126+p-8], [252+p-8].
@@ -36,6 +38,7 @@ macro as [name length, UTF-8 name, 4 bytes per event]; macro k of the table is s
 import ctypes
 import sys
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
@@ -167,8 +170,9 @@ _MACRO_KINDS = {
 LAYERS = (0, 1, 2)  # default, Fn1, Fn2
 # Keymap tail: reads return 504 bytes, writes send 512 ending with the 0x5A 0xA5 marker, like the driver.
 KEYMAP_TAIL = [0] * 6 + [0x5A, 0xA5]
-# Factory keymap of the test keyboard: layer 0 is KEYS plus the hidden ISO keys and the knob (0x0700001D);
-# layer 1 holds Fn functions (types 7 and 8 are keyboard functions such as lighting, not decoded); layer 2 is empty.
+# Factory keymap captured from one ANSI F75 (the test keyboard); other variants or firmware may differ.
+# Layer 0 is KEYS plus the hidden ISO keys and the knob (0x0700001D); layer 1 holds Fn functions (types 7 and 8
+# are keyboard functions such as lighting, not decoded); layer 2 is empty.
 # The driver's own Fn1 table differs (no PrtSc, ScrLk, Pause, Insert, Home), so reset_layer() uses this one.
 DEFAULT_KEYMAP = (
     {**{p: KEYCODES[n] for n, (p, _) in KEYS.items()}, 308: 0x32, 312: 0x64, 344: 0x0700001D},
@@ -392,8 +396,9 @@ class Settings:
 
 
 def valid(data: object) -> bool:
-    """True if `data` looks like a settings block: 128 bytes ending with the 0x5A 0xA5 marker."""
-    return isinstance(data, list) and len(data) == 128 and data[126:128] == [0x5A, 0xA5]
+    """True if `data` looks like a settings block: a list or tuple of 128 ints 0-255 ending with 0x5A 0xA5."""
+    return (isinstance(data, (list, tuple)) and len(data) == 128
+            and all(type(b) is int and 0 <= b <= 255 for b in data) and list(data[126:]) == [0x5A, 0xA5])
 
 
 _D = TypeVar("_D", bound="_Device")
@@ -438,11 +443,11 @@ class _Device:
 
     def factory_reset(self, mode: int = 0, confirm: bool = False) -> bool:
         """Factory reset (wireless cmd 0x06, USB cmd 0x11): restores the factory settings, so expect to lose the whole
-        configuration. Refuses unless confirm=True. `mode` is the driver's reset argument: it only ever sends 0,
-        other values are not known. Not tested on a keyboard."""
+        configuration. Refuses unless confirm=True. `mode` is the driver's reset argument: only 0 is accepted, the
+        only value the driver sends. Not tested on a keyboard; over USB no answer is read, so it is not verified."""
         if confirm is not True:
             raise AulaError("factory_reset() erases the keyboard's configuration; pass confirm=True to do it")
-        return self._factory_reset(_check(mode, range(256), "reset mode"))
+        return self._factory_reset(_check(mode, (0,), "reset mode"))
 
     def update(self, change: Callable[[list[int]], object]) -> None:
         """Read the settings block, apply `change(data)` in place, write it back and verify it."""
@@ -562,7 +567,8 @@ class _Device:
         self.set_key_colors({name: rgb})
 
     def fill(self, rgb: Sequence[int]) -> None:
-        """Set every key of the custom effect to one color. Only writes, so it works over Bluetooth too."""
+        """Set every key of the custom effect to one color. Only writes, so it works over Bluetooth too (no read-back
+        there). Over Bluetooth, call set_light_effect(277) first: after this write, one-frame settings writes refuse."""
         planes = [0] * 378  # positions without a key stay 0, like the driver writes them
         for name in KEYS:
             _set_key(planes, name, rgb)
@@ -593,7 +599,8 @@ class _Device:
             raise AulaError("write failed or read-back differs")
 
     def reset_layer(self, layer: int) -> None:
-        """Write the factory keymap of a layer (DEFAULT_KEYMAP). Only writes, so it works over Bluetooth too."""
+        """Overwrite a layer with DEFAULT_KEYMAP, captured from one ANSI F75: it may not match other variants or
+        firmware. Only writes, so it works over Bluetooth too (no read-back there)."""
         if not self.set_keymap(layer, _keymap_bytes(layer)):
             raise AulaError("write failed or read-back differs")
 
@@ -647,7 +654,10 @@ class Usb(_Device):
         p[7 : 7 + len(data)] = data
         self.h.send_feature_report([self.REPORT_ID] + p)
         r = self.h.get_feature_report(self.REPORT_ID, self.LEN + 1)
-        return r[1:] if r and r[0] == self.REPORT_ID else r
+        # the reply echoes the request header (the driver checks it after a settings write)
+        if not r or len(r) != self.LEN + 1 or r[0] != self.REPORT_ID or r[1] != head[0]:
+            raise AulaError(f"no valid USB reply to command 0x{head[0]:02X}")
+        return list(r[1:])
 
     def battery_status(self) -> tuple[int | None, int | None]:
         """(battery level in %, status byte)."""
@@ -655,7 +665,7 @@ class Usb(_Device):
         return r[7], r[8]
 
     def _factory_reset(self, mode):
-        # Header from the driver, mode in byte 1; it sends the report and reads no answer (not verified).
+        # Header from the driver, mode in byte 1; it sends the report and reads no answer, so it is not verified.
         p = [0] * self.LEN
         p[:7] = [0x11, mode, 0, 1, 0, 1, 0]
         self.h.send_feature_report([self.REPORT_ID] + p)
@@ -668,21 +678,20 @@ class Usb(_Device):
         return self.get_basic()[:14]
 
     def set_basic(self, data: Sequence[int]) -> bool:
+        if not valid(data):
+            raise AulaError("refusing to write a malformed settings block")
         self._xfer([4, 0, 0, 1, 0, 128], data)
         time.sleep(0.1)  # the official driver waits 100 ms after a write
-        return self.get_basic() == data
+        return self.get_basic() == list(data)
 
+    # The driver writes the table at offset 7 of the report, but returns this read's reply whole (header included)
+    # and takes the color of effect k from reply[21k], 7 bytes before where it writes it: one of the two is off by 7
+    # and it cannot be told which without a USB test, so the library refuses rather than shift the table.
     def get_color_table(self) -> list[int]:
-        # not verified: the driver reads the table at offset 0 of this reply,
-        # although its other USB reads skip a 7-byte header
-        return self._xfer([138, 0, 0, 1, 0, 128, 2])[7:519]
+        raise AulaError("color table reads are not verified over USB; use the 2.4G dongle")
 
     def set_color_table(self, data: Sequence[int]) -> bool:
-        if len(data) != 512:
-            raise ValueError("a color table read over USB has 512 bytes")
-        self._xfer([10, 0, 0, 1, 0, 0, 2], data)
-        time.sleep(0.1)
-        return self.get_color_table() == list(data)
+        raise AulaError("color table writes are not verified over USB; use the 2.4G dongle")
 
     # not verified: per-key headers from the driver (0x0180 = 384 bytes); it reads the planes at offset 7
     def get_key_planes(self) -> list[int]:
@@ -709,7 +718,8 @@ class Usb(_Device):
         raise AulaError("macro reads are not known over USB; use the 2.4G dongle")
 
     def set_macro_table(self, data: Sequence[int]) -> bool:
-        # not verified: header from the driver, [5, 0, 0, pages, page, length (16-bit LE)]; no read-back over USB
+        """Write the macro table in 512-byte pages. Not verified: no macro read is known over USB, so it returns True
+        without reading back. Header from the driver, [5, 0, 0, pages, page, length (16-bit LE)]."""
         pages = _macro_pages(data)
         for i, page in enumerate(pages):
             self._xfer([5, 0, 0, len(pages), i, 0, 2], page)
@@ -725,7 +735,9 @@ class Ble(_Device):
 
     def __init__(self, h: hid.device) -> None:
         self.h = h
-        self._notes = []  # unsolicited 0x0A frames seen by any read, for notification()
+        self._notes = deque(maxlen=64)  # unsolicited 0x0A frames seen by any read, for notification()
+        # cmd of the last write transfer of this session (None: no write yet, -1: a transfer that failed midway)
+        self._last_write = None
 
     def _packet(self, head):
         p = [0] * self.LEN
@@ -747,10 +759,12 @@ class Ble(_Device):
         p = self._packet(head)
         need = set(range(frames)) if need is None else set(need)
         got = {}
+        while self._read(1):  # drop late frames of an earlier reply (another layer or page) before asking
+            pass
         end = time.time() + timeout
         while time.time() < end and not need <= got.keys():
             self.h.write([self.REPORT_ID] + p)
-            t = time.time() + 0.9
+            t = min(time.time() + 0.9, end)
             while time.time() < t and not need <= got.keys():
                 r = self._read(30)
                 if r and r[0] == cmd and r[1] == frames and r[2] < frames:
@@ -771,7 +785,7 @@ class Ble(_Device):
             self._read(50)
         if not self._notes:
             return None
-        r = self._notes.pop(0)
+        r = self._notes.popleft()
         if r[4] == 2:  # read by position, like the driver, whatever the length byte says
             return {"type": "online", "online": r[5] == 1}
         if r[4] == 5:
@@ -789,10 +803,10 @@ class Ble(_Device):
         return False
 
     def head(self) -> list[int] | None:
-        got = self._frames([68, 1, 0, 16], 68, 10, 0.1)  # frame 0 always arrives
-        if 0 not in got:
-            got = {0: self._frames([68, 1, 0, 16], 68, 10, 10).get(0)}
-        return got[0]
+        got = self._frames([68, 1, 0, 16], 68, 10, 10, [0])  # frame 0 almost always arrives at once
+        while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
+            pass
+        return got.get(0)
 
     def get_basic(self) -> list[int] | None:
         # The firmware drops most frames of long replies over BLE: a full read can take minutes.
@@ -802,7 +816,8 @@ class Ble(_Device):
         raise AulaError("color table reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
     def set_color_table(self, data: Sequence[int]) -> bool:
-        """Write a color table (512 bytes, or the 490 a wireless read returns). Write only over Bluetooth."""
+        """Write a color table (512 bytes, or the 490 a wireless read returns). Over Bluetooth it only writes: the
+        keyboard echoes each frame, nothing is read back."""
         if len(data) not in (490, 512):
             raise ValueError("a color table has 512 bytes (490 when read over 2.4G)")
         # Always the whole table, like the driver: the keyboard does not keep the bytes a shorter transfer leaves out.
@@ -812,7 +827,8 @@ class Ble(_Device):
         raise AulaError("per-key color reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
     def set_key_planes(self, data: Sequence[int]) -> bool:
-        """Write the per-key colors (378 bytes: planes R, G, B of 126). Write only over Bluetooth."""
+        """Write the per-key colors (378 bytes: planes R, G, B of 126). Over Bluetooth it only writes: the keyboard
+        echoes each frame, nothing is read back."""
         if len(data) != 378:
             raise ValueError("per-key colors are 378 bytes (3 planes of 126)")
         # Padded to 512 bytes (37 frames), like the driver.
@@ -822,14 +838,16 @@ class Ble(_Device):
         raise AulaError("keymap reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
     def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
-        """Write a keymap layer (504 bytes, or 512 with the end marker). Write only over Bluetooth."""
+        """Write a keymap layer (504 bytes, or 512 with the end marker). Over Bluetooth it only writes: the keyboard
+        echoes each frame, nothing is read back."""
         return self._send_frames(1, _keymap_data(data), flag=_check(layer, LAYERS, "layer"))
 
     def get_macro_table(self) -> list[int] | None:
         raise AulaError("macro reads are not supported over Bluetooth; use the 2.4G dongle")
 
     def set_macro_table(self, data: Sequence[int]) -> bool:
-        """Write the macro table (encode_macros()) in 512-byte pages, the page number in the length byte's flag."""
+        """Write the macro table (encode_macros()) in 512-byte pages, the page number in the length byte's flag.
+        Over Bluetooth it only writes: the keyboard echoes each frame, nothing is read back."""
         return all(self._send_frames(3, page, flag=i) for i, page in enumerate(_macro_pages(data)))
 
     def _send_frames(self, cmd, data, first=0, flag=0):
@@ -838,6 +856,7 @@ class Ble(_Device):
         the keyboard stores only the frames sent. `flag` goes in the high nibble of the length byte (the layer)."""
         chunks = [data[i : i + 14] for i in range(0, len(data), 14)]
         total = first + len(chunks)
+        self._last_write = -1  # until the last frame is acknowledged, the keyboard's write buffer is unknown
         for idx, chunk in enumerate(chunks, first):
             p = self._packet([cmd, total, idx, len(chunk) | flag << 4] + list(chunk))
             for _ in range(10):
@@ -854,20 +873,43 @@ class Ble(_Device):
                 time.sleep(0.03)
             else:
                 return False
+        self._last_write = cmd
         return True
 
     def set_basic(self, data: Sequence[int]) -> bool:
+        if not valid(data):
+            raise AulaError("refusing to write a malformed settings block")
         if not self._send_frames(4, data):
             return False
         time.sleep(0.5)
-        return self.head() == data[:14]
+        return self.head() == list(data[:14])
+
+    def _one_frame_check(self):
+        if self._last_write not in (None, 4):
+            raise AulaError("the last write of this session was not a settings write, so a one-frame settings write "
+                            "over Bluetooth would store stale bytes as settings; first call restore() with a settings "
+                            "block saved over USB or 2.4G")
+
+    def _check_marker(self):
+        """After a one-frame write: if frame 9 arrives, the stored block must still end with 0x5A 0xA5."""
+        got = self._frames([68, 1, 0, 16], 68, 10, 3, [9])
+        while self._read(50):
+            pass
+        if 9 in got and got[9][:2] != [0x5A, 0xA5]:
+            raise AulaError("the keyboard stored a stale settings block (its last write before this session was not "
+                            "a settings write); call restore() with a settings block saved over USB or 2.4G")
 
     def _write_head(self, head):
-        # A one-frame transfer updates bytes 0-13 and leaves the rest of the block untouched.
+        # A one-frame transfer patches bytes 0-13 into the keyboard's last write buffer and stores the whole buffer:
+        # the rest of the block stays as it was only if that buffer held the settings block.
+        self._one_frame_check()
         if not self._send_frames(4, head):
             return False
         time.sleep(0.3)
-        return self.head() == head
+        if self.head() != head:
+            return False
+        self._check_marker()
+        return True
 
     def _read_frames(self, frames, timeout=120):
         got = self._frames([68, 1, 0, 16], 68, 10, timeout, frames)
@@ -880,8 +922,9 @@ class Ble(_Device):
     def _patch(self, frames, change):
         # Frame k sent alone, as the last frame of a (k+1)-frame transfer, updates only bytes 14k..14k+13,
         # so only the frames that hold the field are read and written. Over Bluetooth frames 1-3 and 6
-        # arrive rarely, so reading them can take a minute. shortcut: after a color table or per-key write the
-        # keyboard stores a stale settings block instead; a full settings write (restore()) makes this safe again.
+        # arrive rarely, so reading them can take a minute. Like _write_head, it is safe only while the keyboard's
+        # last write was a settings write; a full settings write (restore()) makes it safe again.
+        self._one_frame_check()
         got = self._read_frames(frames)
         data = [None] * 140
         for k in frames:
@@ -894,6 +937,7 @@ class Ble(_Device):
         after = self._read_frames(frames)
         if any(after[k][:14] != data[14 * k : 14 * k + 14] for k in frames):
             raise AulaError("read-back differs")
+        self._check_marker()
 
 
 class Dongle(Ble):
@@ -910,6 +954,9 @@ class Dongle(Ble):
     def get_basic(self, timeout: float = 5) -> list[int] | None:
         got = self._frames([68, 1, 0, 16], 68, 10, timeout)
         return [b for i in range(10) for b in got[i]][:128] if len(got) == 10 else None
+
+    def set_basic(self, data: Sequence[int]) -> bool:
+        return super().set_basic(data) and self.get_basic() == list(data)
 
     def get_color_table(self, timeout: float = 5) -> list[int] | None:
         got = self._frames([73, 1, 0, 16], 73, 35, timeout)

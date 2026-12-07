@@ -1,6 +1,6 @@
 """Show every supported light effect for a few seconds, then put the original settings back.
 
-Usage: python cycle_effects.py [seconds]   (USB recommended: over Bluetooth each step is slow)
+Usage: python cycle_effects.py [seconds]   (needs USB or the 2.4G dongle: it reads the whole settings block)
 """
 import os
 import sys
@@ -12,8 +12,11 @@ import open_aula_f75_api as aula
 delay = float(sys.argv[1]) if len(sys.argv) > 1 else 3
 
 with aula.connect() as kb:
-    original = kb.get_basic()
-    if original is None:
+    try:
+        original = kb.get_basic()
+    except aula.AulaError as e:
+        sys.exit(f"error: {e}")
+    if not aula.valid(original):
         sys.exit("could not read settings")
     try:
         for code, name in aula.EFFECTS.items():

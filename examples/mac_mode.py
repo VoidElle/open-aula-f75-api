@@ -8,6 +8,9 @@ import open_aula_f75_api as aula
 if len(sys.argv) != 2 or sys.argv[1] not in ("on", "off"):
     sys.exit(__doc__)
 
-with aula.connect() as kb:
-    kb.set_mac_mode(sys.argv[1] == "on")
-    print("mac mode:", kb.info()["mac_mode"])
+try:
+    with aula.connect() as kb:
+        kb.set_mac_mode(sys.argv[1] == "on")
+        print("mac mode:", kb.info()["mac_mode"])
+except aula.AulaError as e:
+    sys.exit(f"error: {e}")
