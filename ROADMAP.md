@@ -49,17 +49,17 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
   Findings: the colors are three 126-byte planes R, G, B; the key with light position p sits at p − 8 in each. For every key, keymap position = 4 × light position − 24. The driver's layout has two wrong entries (`0` and `' "`), corrected from the keyboard's own keymap. A one-frame cmd `02` write keeps the other bytes only when the last write was also a per-key write: after a settings or color table write, the keyboard stored that data around the frame. So the firmware keeps the last write transfer in one buffer and patches one-frame writes into it, which also explains the stale settings block: a one-frame settings write right after a per-key write changed 12 bytes of the settings block, as after a color table write. Full settings writes after a per-key write keep the block intact, so the 2.4G setters are safe; over Bluetooth, write the whole block with `restore()` first. The knob (light position 92, no light) is not in `KEYS`.
 
-## 2. Keymap
+- [x] Keymap (verified over 2.4G; USB implemented from the driver, not verified):
 
-Remapping on three layers (default, Fn1, Fn2), 4 bytes per key position.
+  | Feature | Command | Method | BLE |
+  |---|---|---|---|
+  | Read a layer | USB `83 <layer> 00 01 00 F8 01`, wireless `41 01 00 (layer<<4)` (36 frames, 504 bytes) | `get_keymap(layer)`, `keymap(layer)` | No |
+  | Write a layer | USB `03 <layer> 00 01 00 F8 01` + 512 bytes, wireless cmd `01`, 512 bytes (37 frames), layer in the high nibble of each frame's `len` byte | `set_keymap(layer, data)` | Write only |
+  | Key value encoding: basic keys, combinations, mouse buttons, media keys, Fn, macro slots | `[type, modifiers, 0, usage]`, type `0` key, `1` mouse, `2` media, `3` macro, `0D` Fn | `key_name(value)`, `key_value(name)`, `macro_key(slot, mode, count)` | — |
+  | Remap one key, reset a layer | read, change 4 bytes, write the whole layer; reset writes the factory table | `remap(layer, key, value)`, `reset_layer(layer)` | `reset_layer` only |
+  | Key names | `KEYCODES` (HID usages, modifiers, media, mouse, Fn), combinations as `"LCTRL+C"` | — | — |
 
-- [ ] Read a layer (wireless `41` with the layer in the high nibble, 36 frames; USB header to extract)
-- [ ] Write a layer (wireless cmd `01`, layer as flag)
-- [ ] Key value encoding: basic keys (HID usage), combinations, mouse buttons, media/data keys, macro slots
-- [ ] `remap(layer, key, value)`, `reset_layer(layer)`
-- [ ] Key names, so callers don't deal with raw codes
-
-BLE: write only.
+  Findings: layers are 0 default, 1 Fn1, 2 Fn2, and the key with keymap position p sits at p − 8. Writes end with `5A A5` at bytes 510–511. The driver has no keymap reset command: it writes its own default table, which for Fn1 differs from the test keyboard's (no PrtSc, ScrLk, Pause, Insert, Home), so `reset_layer()` writes the keymap read from the keyboard (`DEFAULT_KEYMAP`), byte-identical to it on all three layers. Fn2 is empty and unreachable on the factory keymap. Combinations put the key in byte 3 on the keyboard and in byte 2 in the driver's presets; `key_name()` reads both. The Fn1 layer holds keyboard functions of types `7` and `8` (probably lighting and connection controls), not decoded. Keymap writes leave the settings block, color table, per-key colors and the other layers intact, and full settings writes after them work. The knob (position 344, `0x0700001D`) is not in `KEYS`.
 
 ## 3. Macros
 
@@ -68,7 +68,7 @@ Recorded sequences assigned to keys.
 - [ ] Macro encoding: name, key down/up events with delays (4 bytes per event)
 - [ ] Write the macro table (cmd `03`, 512-byte pages)
 - [ ] Playback modes: once, while held, repeat N times
-- [ ] Assign a macro to a key (keymap value type `3`)
+- [ ] Assign a macro to a key (keymap value type `3`; the value is encoded by `macro_key()`, the macro table is not written yet)
 
 The driver never reads macros back from the keyboard, so reading them may not be possible on any connection.
 

@@ -28,6 +28,8 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Write effect colors | `0A 00 00 01 00 00 02` + table at offset 7 | — |
 | Read per-key colors | `86 00 00 01 00 80 01` | 378 bytes, planes R, G, B (not verified) |
 | Write per-key colors | `06 00 00 01 00 80 01` + planes at offset 7 | — |
+| Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes (not verified) |
+| Write keymap | `03 <layer> 00 01 00 F8 01` + 512 bytes at offset 7 | — |
 
 The driver waits 100 ms after a write. A full read or write takes about 20 ms.
 
@@ -55,8 +57,8 @@ checksum = (0x13 + sum(bytes[0:18])) % 256
 | Write effect colors | cmd `09`, 512 bytes (37 frames) | echo per frame |
 | Read per-key colors | `42 01 00 00` | 27 (378 bytes: planes R, G, B) |
 | Write per-key colors | cmd `02`, 512 bytes (37 frames; bytes 378–511 zero) | echo per frame |
-| Read keymap | `41 01 00 (layer<<4)` | 36 |
-| Write keymap | cmd `01`, 512 bytes, flag = layer | echo per frame |
+| Read keymap | `41 01 00 (layer<<4)` | 36 (504 bytes) |
+| Write keymap | cmd `01`, 512 bytes (37 frames), layer in the high nibble of every frame's `len` byte | echo per frame |
 | Macros | cmd `03` | echo per frame |
 | Factory reset | `06 01 00 <mode>` | — (not used by this tool) |
 
@@ -137,6 +139,27 @@ A one-frame write (`02 02 01 0E` + bytes 14–27) stores the frame and keeps the
 The driver's `AULA_F75` layout (the F75 has device type `K2` and UUID `3298534883533` in the driver) lists 80 visible keys plus three hidden entries: two ISO keys (`0x32` at position 308, light 83; `0x64` at 312, light 84) and the knob (`0x0700001D` at 344, light 92). Each key has a keymap position and a light position. In the keymap, a key's 4 bytes start at position − 8; in the per-key colors, its color at light position − 8. For every key, position = 4 × light position − 24.
 
 Two entries of the driver's layout are wrong: `0` has position 360 (that of End) and `' "` has position 328 and value `0x31` (those of `\`). The keymap read from the keyboard (`41 01 00 00`) has `0x27` at 252 and `0x34` at 284, as the formula gives. `aula.KEYS` uses the corrected positions.
+
+## Keymap
+
+Three layers: `0` default, `1` Fn1, `2` Fn2. Each holds 4 bytes per key, big endian, the key with keymap position p (from the key table) at bytes p − 8 to p − 5. Reads return 504 bytes, over USB (`0x01F8` in the header, layer in byte 1) and wireless (36 frames). Writes send 512 bytes: the layer, zeros for every position without a key, and `5A A5` at bytes 510–511. Over wireless the layer goes in the high nibble of the `len` byte of every frame (`01 25 00 2E` … for layer 2). The USB commands come from the driver and are not verified.
+
+Key values (byte 0 is the type):
+
+| Type | Value | Meaning |
+|---|---|---|
+| `00` | `00 mm 00 uu` | HID keyboard usage `uu` with the modifier bits `mm` (`01` LCtrl, `02` LShift, `04` LAlt, `08` LWin, `10` RCtrl, `20` RShift, `40` RAlt, `80` RWin). A modifier alone is `00 mm 00 00`, a combination both, for example `00 04 00 2B` Alt+Tab. The driver's preset combinations put the key in byte 2 (`00 01 06 00` Ctrl+C), the keyboard's own in byte 3 |
+| `01` | `01 bb 01 00` | mouse button `bb`: `1` left, `2` right, `3` middle, `4` back, `5` forward |
+| `02` | `02 00 uu uu` | consumer (media) usage, for example `E2` mute, `E9` volume up, `CD` play/pause, `223` browser |
+| `03` | `03 mm cc ss` | macro slot `ss`, played in mode `mm` (driver names: `4` repeat, `2` button, `1` circle) `cc` times |
+| `07`, `08` | — | keyboard functions in the Fn1 layer (for example `08 03 02 00` on F5, `07 00 00 04` on Esc); probably lighting and connection controls, not decoded |
+| `0D` | `0D 00 00 00`, `0D 01 00 00` | Fn keys (`Fn` and `Fn1` in the driver) |
+
+The default layer of the test keyboard is the 80 keys of the key table with their usual usages, plus the hidden ISO keys (`32` at 308, `64` at 312) and the knob (`07 00 00 1D` at 344). Fn1 holds media keys on F1–F12, Win+E on F4, PrtSc, ScrLk and Pause on U, I and O, Insert on Del, Home on End and keyboard functions. Fn2 is empty, and no key of the other layers switches to it.
+
+The driver has no reset command for the keymap (the only reset is the factory reset, `06` wireless, `11` over USB). Its reset writes its own default table for the layer. For Fn1 that table differs from the keyboard's (no PrtSc, ScrLk, Pause, Insert or Home, and functions on keys that have none on the keyboard), and its default layer has the two wrong key positions above. `reset_layer()` writes the keymap read from the test keyboard instead (`aula.DEFAULT_KEYMAP`).
+
+Keymap writes leave the settings block, color table and per-key colors untouched, and full settings writes after a keymap write work (verified over the 2.4G dongle). A write to one layer leaves the other two unchanged. A layer write over the dongle takes about 1 s (37 acknowledged frames).
 
 ## Light effects
 

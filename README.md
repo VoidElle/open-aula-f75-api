@@ -31,6 +31,7 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 - **macOS mode:** the macOS key layout, on or off.
 - **Effect colors:** the own color of each effect that has one (`aula.COLOR_EFFECTS`), read and written in the 512-byte color table.
 - **Per-key RGB:** the color of each of the 80 keys in the custom effect (`277`), by key name (`aula.KEYS`), or one color for all.
+- **Keymap:** what each of the 80 keys sends on the default, Fn1 and Fn2 layers, by name: basic keys, combinations with modifiers (`LCTRL+C`), media keys, mouse buttons, Fn, macro slots and raw values. Remap one key or reset a layer to the factory keymap.
 - **Settings:** polling rate, low latency, Win key lock, sleep timer, and brightness, speed and built-in colors of each effect, with the values the official driver allows. `settings()` returns them all as a typed `Settings` object.
 - **Backup and restore:** the full 128-byte settings block, saved as JSON.
 
@@ -57,8 +58,12 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 - **Over Bluetooth, single-frame settings writes are unsafe right after a color table write.** The keyboard then stores a stale settings block instead of changing one field. Write the whole settings block with `restore()` before using another `set_...()` method. See [docs/protocol.md](docs/protocol.md#partial-settings-writes).
 - **Per-key colors need a full read too**, so `get_key_colors()`, `set_key_color()` and `set_key_colors()` need USB or the 2.4G dongle. Over Bluetooth, `fill()` and `set_key_planes()` work, because they only write. The same stale-block problem applies after a per-key write over Bluetooth.
 - **Effect colors and per-key colors over USB are not verified.** The commands come from the driver, but they were only tested over the 2.4G dongle.
-- **The F75 knob has no entry in `aula.KEYS`.** It has no light, and its keymap position will come with the keymap section.
-- **Not implemented yet:** keymap and macros. See the [roadmap](ROADMAP.md).
+- **Keymap reads need USB or the 2.4G dongle**, so `keymap()`, `get_keymap()` and `remap()` do not work over Bluetooth. `reset_layer()` and `set_keymap()` only write, so they do (not yet tested over Bluetooth).
+- **Keymap over USB is not verified.** The commands come from the driver, but they were only tested over the 2.4G dongle.
+- **Some key values are not decoded.** The Fn1 layer holds keyboard functions (types `7` and `8`, such as lighting and connection controls) that `key_name()` shows as hex, for example `0x08030200`. They can be read and written back as raw values.
+- **Macro keys only point to a macro slot.** Writing the macros themselves comes with the macros section, so a key set with `macro_key()` plays whatever the slot holds.
+- **The F75 knob has no entry in `aula.KEYS`.** It has no light; its keymap position is 344 (value `0x0700001D`), which `get_keymap()` and `set_keymap()` can change as raw bytes.
+- **Not implemented yet:** macros. See the [roadmap](ROADMAP.md).
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
 - **Brightness and speed use the driver's 1–4 scale.** The keyboard's own shortcuts store brightness values up to 9, which `settings()` reports as they are, but the setters accept only 1–4, like the official driver.
 
@@ -131,6 +136,9 @@ with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     kb.fill((0, 0, 40))                    # custom effect: every key dim blue...
     kb.set_key_colors({"W": (255, 0, 0), "A": (255, 0, 0), "S": (255, 0, 0), "D": (255, 0, 0)})  # ...WASD red
     kb.set_light_effect(277)               # show the custom effect
+    kb.remap(2, "CAPS", "LCTRL+C")         # Caps sends Ctrl+C on the Fn2 layer
+    print(kb.keymap(1)["F10"])             # MUTE
+    kb.reset_layer(2)                      # back to the factory keymap
 ```
 
 Every write raises `aula.AulaError` if the block cannot be read, is malformed, or does not read back as written.
@@ -156,6 +164,12 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 | `kb.set_key_color(name, rgb)`, `kb.set_key_colors({name: rgb})` | Changes the custom effect's color of some keys; the others keep theirs. Names from `KEYS`, for example `"ESC"`, `"F1"`, `"A"`, `"SPACE"`. The colors show with `set_light_effect(277)`. Not over Bluetooth |
 | `kb.fill(rgb)` | Sets every key of the custom effect to one color. Works on every connection |
 | `kb.get_key_planes()`, `kb.set_key_planes(data)` | Raw per-key colors: 378 bytes, planes R, G, B of 126 bytes, indexed by light position − 8. `set_key_planes` returns `True` if the read-back matches, and over Bluetooth it only writes. `get_key_planes` raises `AulaError` over Bluetooth |
+| `kb.keymap(layer)` | `{key name: value name}` of a layer (`0` default, `1` Fn1, `2` Fn2) for the 80 keys in `KEYS`, for example `{"ESC": "ESC", "F10": "MUTE", ...}`. Not over Bluetooth |
+| `kb.remap(layer, key, value)` | Makes a key send `value` on a layer: a name from `KEYCODES` (`"B"`, `"MUTE"`, `"MOUSE_LEFT"`, `"FN"`, `"NONE"`), a combination (`"LCTRL+LSHIFT+ESC"`), `macro_key(...)` or a raw 4-byte value. Writes the whole layer and verifies it. Not over Bluetooth |
+| `kb.reset_layer(layer)` | Writes the factory keymap of a layer (`DEFAULT_KEYMAP`). Works on every connection |
+| `kb.get_keymap(layer)`, `kb.set_keymap(layer, data)` | Raw layer: 504 bytes, 4 per key, big endian, the key with keymap position p at p − 8. `set_keymap` returns `True` if the read-back matches, and over Bluetooth it only writes. `get_keymap` raises `AulaError` over Bluetooth |
+| `key_name(value)`, `key_value(name)` | Convert a 4-byte key value to a name (`"LALT+TAB"`, `"MACRO 0 repeat 1"`, or hex when not decoded) and back |
+| `macro_key(slot, mode, count)` | Value of a key that plays a macro slot; `mode` from `MACRO_MODES` (`"repeat"`, `"button"`, `"circle"`, the driver's names), `count` 1–255 |
 | `kb.settings()` | The whole block as a `Settings` dataclass: `mac_mode`, `polling_rate`, `low_latency`, `light_effect`, `win_lock`, `sleep_timer` and `effects` (`{code: EffectSettings(brightness, speed, color_flag)}`). Not over Bluetooth |
 | `kb.set_settings(settings)` | Writes a changed `Settings` back. Only the changed fields are validated and written. Not over Bluetooth |
 | `kb.update(change)` | Reads the settings block, calls `change(data)` to edit it in place, writes it back and verifies it. Not over Bluetooth |
@@ -166,6 +180,8 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 | `kb.battery()`, `kb.head()` | Battery level in %, first 14 bytes of the settings block |
 | `EFFECTS` | Light effect codes supported by the F75, with names |
 | `KEYS` | The 80 keys of the F75, row by row: `{name: (keymap position, light position)}` |
+| `KEYCODES`, `MODIFIERS` | Key names for `remap()` and their 4-byte values; modifier bits for combinations |
+| `LAYERS`, `DEFAULT_KEYMAP` | `(0, 1, 2)`; the factory keymap of each layer, as `{keymap position: value}` |
 | `COLOR_EFFECTS` | Effects with their own color: 1, 2, 4, 5, 7, 8, 10, 11, 12, 13 |
 | `POLLING_RATES`, `SLEEP_TIMES`, `LEVELS` | Values the setters accept, as in the official driver |
 | `Settings.from_block(data)`, `settings.apply(data)` | Parse a block returned by `get_basic()`, and write a `Settings` into one |
@@ -192,6 +208,7 @@ with aula.connect() as kb:
 | [`examples/settings.py`](examples/settings.py) | Prints every setting, or changes one: `settings.py sleep 600`, `settings.py brightness 1 4` |
 | [`examples/effect_colors.py`](examples/effect_colors.py) | Prints the own color of each effect, or sets one: `effect_colors.py 1 255 0 0` |
 | [`examples/key_colors.py`](examples/key_colors.py) | Prints the color of every key in the custom effect, or sets one or all and shows it: `key_colors.py ESC 255 0 0`, `key_colors.py fill 0 0 255` |
+| [`examples/keymap.py`](examples/keymap.py) | Prints what every key sends on a layer, remaps a key or resets a layer: `keymap.py 1`, `keymap.py 2 CAPS LCTRL+C`, `keymap.py reset 2` |
 | [`examples/set_light_effect.py`](examples/set_light_effect.py) | Lists the light effects, or sets one: `set_light_effect.py 3` |
 | [`examples/mac_mode.py`](examples/mac_mode.py) | Turns the macOS key layout on or off: `mac_mode.py on` |
 | [`examples/backup_restore.py`](examples/backup_restore.py) | Saves the settings block to JSON and writes it back, over any connection |
@@ -212,4 +229,4 @@ Run them from the repository root, for example `.venv/bin/python examples/info.p
 
 ## Protocol
 
-- [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block, color table and per-key color layouts, the key table, the light effect codes, and the Bluetooth frame-loss behavior.
+- [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block, color table, per-key color and keymap layouts, the key table, the light effect codes, and the Bluetooth frame-loss behavior.
