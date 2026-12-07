@@ -1,6 +1,6 @@
 """Print the macro table, write a macro, clear the table, or assign a macro to a key.
 
-Usage: python macros.py                          print every macro and its events (2.4G or Bluetooth)
+Usage: python macros.py                          print every macro and its events
        python macros.py write hello world        WRITES the macro table: one macro in slot 0 that types the text
                                                  (letters, digits, spaces); every other macro is erased
        python macros.py clear                    WRITES an empty macro table, erasing every macro

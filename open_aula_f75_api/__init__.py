@@ -30,7 +30,8 @@ of each frame's length byte.
 
 Macro table: a header of [offset, length] per macro (16-bit little endian, offsets from the table start), then each
 macro as [name length, UTF-8 name, 4 bytes per event]; macro k of the table is slot k. Written in 512-byte pages
-(wireless cmd 0x03 with the page in the high nibble of the length byte; USB cmd 0x05); read over wireless with 0x43.
+(wireless cmd 0x03 with the page in the high nibble of the length byte; USB cmd 0x05, the page in header byte 4);
+read with wireless cmd 0x43 (page in the length byte's high nibble) or USB cmd 0x85 (page in header byte 4).
 """
 import ctypes
 import sys
@@ -280,6 +281,12 @@ def decode_macros(data: Sequence[int]) -> list[Macro]:
             events.append((key, "up" if b0 & 0x80 else "down", (b0 & 0x0F) << 16 | hi << 8 | lo))
         macros.append((bytes(body[1 : 1 + body[0]]).decode(errors="replace"), events))
     return macros
+
+
+def _macro_complete(data):
+    """True once the pages read so far hold every macro the table header lists (or all MACRO_PAGES pages)."""
+    end = max((o + n for o, n in _macro_entries(data)), default=0)
+    return bool(data) and (end <= len(data) or len(data) >= 512 * MACRO_PAGES)
 
 
 def _macro_pages(data):
@@ -590,8 +597,7 @@ class _Device:
             raise AulaError("write failed or read-back differs")
 
     def macros(self) -> list[Macro]:
-        """The macro table as [(name, [(key, action, delay_ms), ...]), ...]; slot k is item k.
-        Over 2.4G and Bluetooth (no macro read is known over USB)."""
+        """The macro table as [(name, [(key, action, delay_ms), ...]), ...]; slot k is item k."""
         data = self.get_macro_table()
         if data is None:
             raise AulaError("could not read the macro table")
@@ -705,17 +711,21 @@ class Usb(_Device):
         time.sleep(0.1)
         return self.get_keymap(layer) == data[:504]
 
-    def get_macro_table(self) -> list[int] | None:
-        raise AulaError("macro reads are not known over USB; use the 2.4G dongle")
+    def get_macro_table(self) -> list[int]:
+        """The macro table in whole 512-byte pages: cmd 0x85 (not used by the driver), the page in header byte 4."""
+        data = []
+        while not _macro_complete(data):
+            data += self._xfer([133, 0, 0, 1, len(data) // 512, 0, 2])[7:519]
+        return data
 
     def set_macro_table(self, data: Sequence[int]) -> bool:
-        """Write the macro table in 512-byte pages. Not verified: no macro read is known over USB, so it returns True
-        without reading back. Header from the driver, [5, 0, 0, pages, page, length (16-bit LE)]."""
+        """Write the macro table (encode_macros()) in 512-byte pages and read it back. Header from the driver,
+        [5, 0, 0, pages, page, length (16-bit LE)]."""
         pages = _macro_pages(data)
         for i, page in enumerate(pages):
             self._xfer([5, 0, 0, len(pages), i, 0, 2], page)
         time.sleep(0.1)
-        return True
+        return self.get_macro_table() == [b for p in pages for b in p]
 
 
 class Ble(_Device):
@@ -858,14 +868,12 @@ class Ble(_Device):
     def get_macro_table(self, timeout: float | None = None) -> list[int] | None:
         """The macro table in whole 512-byte pages (0x43, not used by the driver: 37 frames per page)."""
         data = []
-        while True:
+        while not _macro_complete(data):
             got = self._frames([67, 1, 0, len(data) // 512 << 4], 67, 37, timeout or self.TIMEOUT)
             if len(got) != 37:
                 return None
             data += [b for i in range(37) for b in got[i]][:512]
-            end = max((o + n for o, n in _macro_entries(data)), default=0)
-            if end <= len(data) or len(data) >= 512 * MACRO_PAGES:
-                return data
+        return data
 
     def set_macro_table(self, data: Sequence[int]) -> bool:
         """Write the macro table (encode_macros()) in 512-byte pages, the page number in the length byte's flag,

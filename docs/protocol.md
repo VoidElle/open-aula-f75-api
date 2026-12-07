@@ -30,7 +30,8 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Write per-key colors | `06 00 00 01 00 80 01` + planes at offset 7 | — |
 | Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes |
 | Write keymap | `03 <layer> 00 01 00 F8 01` + 512 bytes at offset 7 | — |
-| Write macro table | `05 00 00 <pages> <page> <length, 16-bit LE>` + page at offset 7, one report per 512-byte page | — (no USB read is known, so not read back) |
+| Write macro table | `05 00 00 <pages> <page> <length, 16-bit LE>` + page at offset 7, one report per 512-byte page | — |
+| Read macro table | `85 00 00 01 <page> 00 02` (not used by the driver) | the 512 bytes of the page |
 | Factory reset | `11 <mode> 00 01 00 01 00` | none: the driver reads no answer (see [Factory reset](#factory-reset)) |
 
 The driver waits 100 ms after a write. A full read or write takes about 20 ms.
@@ -204,9 +205,11 @@ Each event takes 4 bytes:
 
 The delay (20 bits, in milliseconds) is the pause after the event: the driver's recorder stores the time until the next event. The driver allows 150 events per macro and sets no limit on the number of macros. Its playback modes are "loop until the key is released" (`repeat`, `4`), "loop until any key is pressed" (`button`, `2`) and "loop times" (`circle`, `1`, played `cc` times); new macros default to `circle` once.
 
-The table is written in 512-byte pages. Over wireless each page is a cmd `03` transfer with the page number in the high nibble of every frame's `len` byte, so at most 16 pages (8192 bytes). The driver sends the last page with its true length; the library pads it to 512 bytes with zeros. With no macros the driver writes nothing, while `set_macros([])` writes one zeroed page, which clears the table. Over USB each page is one report with header `05 00 00 <pages> <page> <length LE>`; the driver does not wait for an answer (not verified).
+The table is written in 512-byte pages. Over wireless each page is a cmd `03` transfer with the page number in the high nibble of every frame's `len` byte, so at most 16 pages (8192 bytes). The driver sends the last page with its true length; the library pads it to 512 bytes with zeros. With no macros the driver writes nothing, while `set_macros([])` writes one zeroed page, which clears the table. Over USB each page is one report with header `05 00 00 <pages> <page> <length LE>`; the driver does not wait for an answer.
 
-The driver never reads the macros back. Following the pattern of the other reads (`41`, `42`, `44`, `49` for writes `01`, `02`, `04`, `09`), `43 01 00 (page<<4)` returns 37 frames: the 512 bytes of the page, then 6 bytes that the library ignores. The test keyboard returned zeros for pages 0–2 before any macro was written. After writing a one-page and a two-page table, both pages read back as written, also after a keymap and a settings write in between, so the read returns the stored table and not the last write buffer (verified over the 2.4G dongle). No USB read command is known.
+The driver never reads the macros back. Following the pattern of the other reads (`41`, `42`, `44`, `49` for writes `01`, `02`, `04`, `09`), `43 01 00 (page<<4)` returns 37 frames: the 512 bytes of the page, then 6 bytes that the library ignores. The test keyboard returned zeros for pages 0–2 before any macro was written. After writing a one-page and a two-page table, both pages read back as written, also after a keymap and a settings write in between, so the read returns the stored table and not the last write buffer (verified over the 2.4G dongle).
+
+Over USB, `85 00 00 01 <page> 00 02` (the read counterpart of `05`, like `83` for `03`) returns the stored page named by header byte 4 at offset 7 of the reply, after the echoed header. Before any USB macro write, page 0 of the empty table read as zeros. A one-page table (25 bytes) and a two-page table (632 bytes) written with `05` read back byte for byte as written; byte 1 (`00` or `01`) and the page total in byte 3 (`01` or `02`) did not change the reply. Pages past the end of the table keep older data: page 1 held 144 non-zero bytes before any USB write, so the library, like the wireless read, stops reading at the end of the macros the header lists. Writing an empty table read back as one zeroed page. The settings block, color table, per-key colors and keymap layers were unchanged afterwards.
 
 Macro writes leave the settings block, color table, per-key colors and the three keymap layers untouched (verified over the 2.4G dongle). A one-page write takes about 0.8 s, a two-page write about 1.4 s. The macros were not played, so the playback modes and delays were not checked on the keyboard.
 

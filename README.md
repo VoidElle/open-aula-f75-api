@@ -34,11 +34,11 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 - **Effect colors:** the own color of each effect that has one (`aula.COLOR_EFFECTS`), read and written in the 512-byte color table.
 - **Per-key RGB:** the color of each of the 80 keys in the custom effect (`277`), by key name (`aula.KEYS`), or one color for all.
 - **Keymap:** what each of the 80 keys sends on the default, Fn1 and Fn2 layers, by name: basic keys, combinations with modifiers (`LCTRL+C`), media keys, mouse buttons, Fn, macro slots and raw values. Remap one key or reset a layer to the factory keymap.
-- **Macros:** recorded sequences of key, modifier and mouse button presses with delays, written as one table and read back (over 2.4G and Bluetooth), and assigned to keys with a playback mode: a number of times, while held, or until any key is pressed.
+- **Macros:** recorded sequences of key, modifier and mouse button presses with delays, written as one table and read back, and assigned to keys with a playback mode: a number of times, while held, or until any key is pressed.
 - **Settings:** polling rate, low latency, Win key lock, sleep timer, and brightness, speed and built-in colors of each effect, with the values the official driver allows. `settings()` returns them all as a typed `Settings` object.
-- **Backup and restore:** the settings block, color table, per-key colors, keymap layers, and over 2.4G and Bluetooth the macros, saved as JSON ([`examples/backup_restore.py`](examples/backup_restore.py)).
+- **Backup and restore:** the settings block, color table, per-key colors, keymap layers and macros, saved as JSON ([`examples/backup_restore.py`](examples/backup_restore.py)).
 
-**Same API on every connection.** Every method works over USB, the 2.4G dongle and Bluetooth, with one exception: no macro read is known over USB, so `macros()` and `get_macro_table()` raise there and USB macro writes are not read back. Settings, colors, per-key colors, keymap and macro writes are read back in full and compared. Bluetooth is much slower: see [Limitations](#limitations-read-this-first). `connect()` picks USB first, then the 2.4G dongle, then Bluetooth.
+**Same API on every connection.** Every method works over USB, the 2.4G dongle and Bluetooth. Settings, colors, per-key colors, keymap and macro writes are read back in full and compared. Bluetooth is much slower: see [Limitations](#limitations-read-this-first). `connect()` picks USB first, then the 2.4G dongle, then Bluetooth.
 
 ## Compatibility
 
@@ -46,7 +46,7 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 
 | Connection | VID:PID | Name | Status |
 |---|---|---|---|
-| USB | `0x258A:0x010C` | Gaming Keyboard | Settings, color table, per-key colors and keymap read and written, verified, about 20 ms per transfer. Macro writes come from the driver and are not read back (no macro reads) |
+| USB | `0x258A:0x010C` | Gaming Keyboard | Settings, color table, per-key colors, keymap and macro table read and written, verified, about 20 ms per transfer |
 | Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | The whole API, verified on the keyboard: `info()`, `settings()`, every settings setter, effect colors, per-key colors and `fill()`, `keymap()`, `remap()`, `assign_macro()`, `macros()`, `set_macros()` and `backup_restore.py` backup and restore, each change restored and checked byte for byte. Much slower: seconds to minutes per read (see [Limitations](#limitations-read-this-first)) |
 | 2.4G dongle | `0x3554:0xFA09` | 2.4G Wireless Receiver | Reads and writes OK, about 50 ms for a full read (same protocol as Bluetooth, no frame loss) |
 
@@ -60,7 +60,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 - **`reset_layer()` overwrites the whole layer with `DEFAULT_KEYMAP`**, captured from one ANSI F75 (the test keyboard). Other variants or firmware may have a different factory keymap; back up the layer first.
 - **Some key values are not decoded.** The Fn1 layer holds keyboard functions (types `7` and `8`, such as lighting and connection controls) that `key_name()` shows as hex, for example `0x08030200`. They can be read and written back as raw values.
 - **`set_macros()` replaces every macro on the keyboard.** The table is written as a whole, like the driver does; macro k of the list plays from slot k. What a key does when it points to a slot past the end of the new list was not tested.
-- **Macro reads work over the 2.4G dongle and Bluetooth, not USB.** The read command (`43`) is not used by the driver; it was found by testing. Over USB no read command is known (none in the driver either), so `macros()` raises `AulaError` there and `set_macros()` cannot verify its write. Macro writes over USB are implemented from the driver and not verified.
+- **The macro read commands are not in the driver.** The driver never reads macros; the read commands (wireless `43`, USB `85`) were found by testing on one keyboard.
 - **Macro playback was not verified.** The writes, the read-back and the macro keys were checked, but no macro was played, so the playback modes and delays come from the driver only.
 - **The F75 knob has no entry in `aula.KEYS`.** It has no light; its keymap position is 344 (value `0x0700001D`), which `get_keymap()` and `set_keymap()` can change as raw bytes.
 - **The battery status byte is only partly decoded.** Bit 4 (`0x10`) is set while the USB cable is plugged in, over USB and Bluetooth, and clear without it (`info()["cable"]`). The other bits are not known: bit 0 was set at 100 % without the cable, and once with it. Over USB the level reads `0`.
@@ -148,7 +148,7 @@ with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     kb.reset_layer(2)                      # back to the factory keymap
     kb.set_macros([("copy", [("LCTRL", "down", 20), ("C", "down", 20), ("C", "up", 20), ("LCTRL", "up", 0)])])
     kb.assign_macro(2, "CAPS", 0)          # Caps plays macro 0 once on the Fn2 layer
-    print(kb.macros())                     # [("copy", [("LCTRL", "down", 20), ...])], over 2.4G
+    print(kb.macros())                     # [("copy", [("LCTRL", "down", 20), ...])]
 ```
 
 Every write raises `aula.AulaError` if the block cannot be read or is malformed, and, where the connection reads it back (see [What works](#what-works)), if it does not read back as written.
@@ -182,11 +182,11 @@ Members of the `open_aula_f75_api` package, imported as `aula` in these examples
 | `kb.get_keymap(layer)`, `kb.set_keymap(layer, data)` | Raw layer: 504 bytes, 4 per key, big endian, the key with keymap position p at p − 8. `get_keymap` returns `None` if it could not be read; `set_keymap` returns `True` if the read-back matches |
 | `key_name(value)`, `key_value(name)` | Convert a 4-byte key value to a name (`"LALT+TAB"`, `"MACRO 0 repeat 1"`, or hex when not decoded) and back |
 | `macro_key(slot, mode, count)` | Value of a key that plays a macro slot; `mode` from `MACRO_MODES`, the driver's names: `"circle"` plays it `count` (1–255) times (the default, once), `"repeat"` while the key is held, `"button"` until any key is pressed |
-| `kb.set_macros(macros)` | Writes the whole macro table, replacing every macro: a list of `(name, events)`, item k in slot k; each event is `(key, "down" or "up", delay_ms)`, the delay being the pause after it (0–1048575 ms). Keys: names from `KEYCODES` (keys and modifiers) and the `MOUSE_*` buttons; at most 150 events per macro and 8192 bytes in all. `set_macros([])` clears the table (it writes one zeroed page). Verified by reading it back over 2.4G and Bluetooth; over USB it is not read back (no USB macro read is known) |
-| `kb.macros()` | The macro table as written by `set_macros()`. Over 2.4G and Bluetooth (raises `AulaError` over USB) |
+| `kb.set_macros(macros)` | Writes the whole macro table, replacing every macro: a list of `(name, events)`, item k in slot k; each event is `(key, "down" or "up", delay_ms)`, the delay being the pause after it (0–1048575 ms). Keys: names from `KEYCODES` (keys and modifiers) and the `MOUSE_*` buttons; at most 150 events per macro and 8192 bytes in all. `set_macros([])` clears the table (it writes one zeroed page). Verified by reading it back |
+| `kb.macros()` | The macro table as written by `set_macros()` |
 | `kb.assign_macro(layer, key, slot, mode, count)` | Makes a key play a macro slot (see `macro_key()`). Writes the whole layer |
 | `encode_macros(macros)`, `decode_macros(data)` | Convert a macro list to the raw table and back, without a keyboard |
-| `kb.get_macro_table()`, `kb.set_macro_table(data)` | Raw macro table, in 512-byte pages (`MACRO_PAGES` at most). `get_macro_table` raises `AulaError` over USB; `set_macro_table` reads back over 2.4G and Bluetooth |
+| `kb.get_macro_table()`, `kb.set_macro_table(data)` | Raw macro table, in 512-byte pages (`MACRO_PAGES` at most). `get_macro_table` returns `None` if it could not be read over 2.4G or Bluetooth; `set_macro_table` returns `True` if the read-back matches |
 | `MACRO_MODES`, `MACRO_MAX_EVENTS`, `MACRO_PAGES` | Playback modes for `macro_key()` (`circle`, `button`, `repeat`); 150 events per macro, the driver's limit; 16 pages of 512 bytes |
 | `Macro`, `MacroEvent`, `Rgb` | Type aliases: `(name, [MacroEvent, ...])`, `(key, "down" or "up", delay_ms)`, `(r, g, b)` |
 | `kb.settings()` | The whole block as a `Settings` dataclass: `mac_mode`, `polling_rate`, `low_latency`, `light_effect`, `win_lock`, `sleep_timer` and `effects` (`{code: EffectSettings(brightness, speed, color_flag)}`) |
@@ -241,7 +241,7 @@ with aula.connect() as kb:
 | [`examples/set_light_effect.py`](examples/set_light_effect.py) | Lists the light effects, or sets one: `set_light_effect.py 3` |
 | [`examples/mac_mode.py`](examples/mac_mode.py) | Turns the macOS key layout on or off: `mac_mode.py on` |
 | [`examples/device.py`](examples/device.py) | Prints the battery level and status, or listens for notifications: `device.py`, `device.py listen 60`. Its factory reset needs an explicit flag |
-| [`examples/backup_restore.py`](examples/backup_restore.py) | Saves everything the connection can read (settings, color table, per-key colors, keymap layers; macro table over 2.4G and Bluetooth) to JSON, and writes it back over any connection. Over Bluetooth each takes many minutes |
+| [`examples/backup_restore.py`](examples/backup_restore.py) | Saves everything the connection can read (settings, color table, per-key colors, keymap layers, macro table) to JSON, and writes it back over any connection. Over Bluetooth each takes many minutes |
 | [`examples/cycle_effects.py`](examples/cycle_effects.py) | Shows every light effect for a few seconds, then restores the original settings. Over Bluetooth each step takes minutes |
 
 Run them from the repository root, for example `.venv/bin/python examples/info.py`. They work with or without `pip install -e .`.
@@ -262,7 +262,6 @@ The tests run without a keyboard, against fake HID devices that answer like the 
 |---|---|
 | `AulaError: AULA F75 not found (USB, 2.4G or Bluetooth)` | Check the cable is a data cable and the keyboard is in wired mode, that the switch is on 2.4G with the dongle plugged in, or that it is paired and connected over Bluetooth |
 | `AulaError: could not read settings` (also the color table, per-key colors, keymap, macro table) | Over Bluetooth a read gives up after `TIMEOUT` (600 s) without every frame; over 2.4G after 5 s. Retry. Nothing partial is returned or written |
-| `AulaError: macro reads are not known over USB` | No USB macro read is known; use the 2.4G dongle |
 | `AulaError: notifications are only sent over the 2.4G dongle and Bluetooth` | `notification()` has nothing to read over USB |
 | `AulaError: factory_reset() erases the keyboard's configuration` / `ValueError: invalid reset mode` | Pass `confirm=True`, and only mode `0`. Take a backup first |
 | `AulaError: no valid USB reply to command 0x..` | The keyboard sent no reply or a short or mismatched one. Reconnect the cable and retry |

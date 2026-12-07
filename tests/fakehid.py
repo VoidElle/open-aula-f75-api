@@ -136,7 +136,8 @@ class FakeUsb(FakeHid):
         assert data[0] == 6 and len(data) == 520, data[:8]
         p, m = data[1:], self.mem
         reads = {0x84: lambda: m["settings"], 0x8A: lambda: m["colors"], 0x86: lambda: m["planes"],
-                 0x83: lambda: m["keymap"][p[1]], 0x87: lambda: [100, 1]}
+                 0x83: lambda: m["keymap"][p[1]], 0x85: lambda: m["macros"][512 * p[4] : 512 * p[4] + 512],
+                 0x87: lambda: [100, 1]}
         writes = {0x04: ("settings", 128), 0x0A: ("colors", 512), 0x06: ("planes", 378)}
         if p[0] in reads:
             n = min(p[5] | p[6] << 8, 512)

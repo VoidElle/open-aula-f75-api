@@ -2,8 +2,7 @@
 
 Usage: python backup_restore.py backup|restore [file]   (default file: backup.json)
 A backup saves the settings block, and the color table, the per-key colors,
-the 3 keymap layers and the macro table (2.4G or Bluetooth: no macro read is known over USB). Over Bluetooth a
-backup or a restore takes many minutes.
+the 3 keymap layers and the macro table. Over Bluetooth a backup or a restore takes many minutes.
 A restore writes back every part the file holds, over any connection (USB, 2.4G or Bluetooth), the settings block
 last; parts the connection cannot write are skipped with a message. Backups made by older versions (settings only)
 restore too.

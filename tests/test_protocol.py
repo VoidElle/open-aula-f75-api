@@ -351,18 +351,22 @@ def test_macros_round_trip():
             aula.encode_macros(bad)
 
 
-@pytest.mark.parametrize("make", [dongle, ble])
-def test_set_macros_wireless(make):
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_set_macros(make):
     kb = make()
     macros = [(f"m{i}", [("A", "down", i), ("A", "up", 0)] * 20) for i in range(5)]  # 2 pages
     kb.set_macros(macros)
-    pages = {f[3] >> 4 for f in kb.h.frames(3)}
+    if make is usb:
+        pages = {f[5] for f in kb.h.features if f[1] == 5}
+        assert {f[5] for f in kb.h.features if f[1] == 0x85} == {0, 1}  # reads page by page
+    else:
+        pages = {f[3] >> 4 for f in kb.h.frames(3)}
     assert pages == {0, 1} and kb.macros() == macros
     kb.set_macros([])
     assert kb.macros() == [] and not any(kb.h.mem["macros"][:512])
 
 
-@pytest.mark.parametrize("make", [dongle, ble])
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 def test_assign_macro(make):
     kb = make()
     kb.assign_macro(2, "CAPS", 3, "button")
