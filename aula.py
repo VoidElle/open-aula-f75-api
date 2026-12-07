@@ -8,7 +8,7 @@ BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, 
      so full reads are not supported over BLE. Frame k of a settings write can be sent alone as the last frame
      of a (k+1)-frame transfer: it updates only bytes 14k..14k+13, so over BLE single fields are changed by
      reading and writing just the frames that hold them. This works only while the last transfer the keyboard
-     received was a settings write: after a color table write it stores a stale settings block instead.
+     received was a settings write: after a color table or per-key write it stores a stale settings block instead.
 
 Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=low_latency(3/1)
 [9:11]=light_mode [14]=connection (0 USB, 1 2.4G, 2 BLE) [15]=win_lock [24]=sleep_level [58+2k]=bright,speed of light mode k+1 (34 modes),
@@ -16,6 +16,9 @@ Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=lo
 
 Color table (512 bytes): 7 RGB presets (red, green, blue, yellow, magenta, cyan, white) per effect, effect k at
 [21k:21k+21]; the first preset is the effect's own color. Wireless reads return only the first 490 bytes.
+
+Per-key colors of the custom effect (378 bytes): three 126-byte planes R, G, B; the key with light position p
+has its color at [p-8], [126+p-8], [252+p-8].
 """
 import ctypes
 import sys
@@ -58,6 +61,29 @@ COLOR_EFFECTS = (1, 2, 4, 5, 7, 8, 10, 11, 12, 13)  # effects with their own col
 # Bytes 490-511 of the color table, which wireless reads do not return: the driver always writes these.
 COLOR_TABLE_TAIL = [0] * 16 + [0x5A, 0xA5, 0, 0, 0, 0]
 
+# The 80 keys of the F75, row by row: name -> (keymap position, light position), from the driver's AULA_F75 layout.
+# Keymap data offset = position - 8 (4 bytes per key), per-key color offset = light position - 8. The driver's
+# layout has "0" at 360 and QUOTE at 328; the keyboard's own keymap has them at 252 and 284 (= 4 * light - 24).
+KEYS = {
+    "ESC": (8, 8), "F1": (56, 20), "F2": (80, 26), "F3": (104, 32), "F4": (128, 38), "F5": (152, 44),
+    "F6": (176, 50), "F7": (200, 56), "F8": (224, 62), "F9": (248, 68), "F10": (272, 74), "F11": (296, 80),
+    "F12": (320, 86),
+    "GRAVE": (12, 9), "1": (36, 15), "2": (60, 21), "3": (84, 27), "4": (108, 33), "5": (132, 39), "6": (156, 45),
+    "7": (180, 51), "8": (204, 57), "9": (228, 63), "0": (252, 69), "MINUS": (276, 75), "EQUAL": (300, 81),
+    "BACKSPACE": (324, 87), "DEL": (348, 93),
+    "TAB": (16, 10), "Q": (40, 16), "W": (64, 22), "E": (88, 28), "R": (112, 34), "T": (136, 40), "Y": (160, 46),
+    "U": (184, 52), "I": (208, 58), "O": (232, 64), "P": (256, 70), "LBRACKET": (280, 76), "RBRACKET": (304, 82),
+    "BACKSLASH": (328, 88), "PGUP": (352, 94),
+    "CAPS": (20, 11), "A": (44, 17), "S": (68, 23), "D": (92, 29), "F": (116, 35), "G": (140, 41), "H": (164, 47),
+    "J": (188, 53), "K": (212, 59), "L": (236, 65), "SEMICOLON": (260, 71), "QUOTE": (284, 77), "ENTER": (332, 89),
+    "PGDN": (356, 95),
+    "LSHIFT": (24, 12), "Z": (48, 18), "X": (72, 24), "C": (96, 30), "V": (120, 36), "B": (144, 42), "N": (168, 48),
+    "M": (192, 54), "COMMA": (216, 60), "PERIOD": (240, 66), "SLASH": (264, 72), "RSHIFT": (288, 78), "UP": (336, 90),
+    "END": (360, 96),
+    "LCTRL": (28, 13), "LWIN": (52, 19), "LALT": (76, 25), "SPACE": (148, 43), "FN": (220, 61), "RCTRL": (244, 67),
+    "LEFT": (316, 85), "DOWN": (340, 91), "RIGHT": (364, 97),
+}
+
 
 def _check(value, allowed, what):
     if value not in allowed:
@@ -70,6 +96,19 @@ def _effect_offset(code):
     if code not in EFFECTS or code in (0, 277):
         raise ValueError(f"effect {code} has no brightness or speed; valid codes: {sorted(set(EFFECTS) - {0, 277})}")
     return 58 + 2 * (code - 1)
+
+
+def _rgb(rgb):
+    if len(rgb) != 3 or not all(isinstance(c, int) and 0 <= c <= 255 for c in rgb):
+        raise ValueError(f"invalid color {rgb!r}; expected (r, g, b) with values 0-255")
+    return list(rgb)
+
+
+def _set_key(planes, name, rgb):
+    if name not in KEYS:
+        raise ValueError(f"unknown key {name!r}; valid: {list(KEYS)}")
+    i = KEYS[name][1] - 8
+    planes[i], planes[126 + i], planes[252 + i] = _rgb(rgb)
 
 
 def _color_offset(code):
@@ -256,11 +295,39 @@ class _Device:
     def set_effect_color(self, effect, rgb):
         """Set an effect's own color; it shows once set_effect_multicolor(effect, False). Not over Bluetooth."""
         o = _color_offset(effect)
-        if len(rgb) != 3 or not all(isinstance(c, int) and 0 <= c <= 255 for c in rgb):
-            raise ValueError(f"invalid color {rgb!r}; expected (r, g, b) with values 0-255")
+        rgb = _rgb(rgb)
         data = self._color_table()
         data[o : o + 3] = rgb
         if not self.set_color_table(data):
+            raise AulaError("write failed or read-back differs")
+
+    def get_key_colors(self):
+        """{key name: (r, g, b)} for the 80 keys in KEYS, as the custom effect (277) shows them. Not over Bluetooth."""
+        planes = self.get_key_planes()
+        if not planes:
+            raise AulaError("could not read the per-key colors")
+        return {n: (planes[p - 8], planes[126 + p - 8], planes[252 + p - 8]) for n, (_, p) in KEYS.items()}
+
+    def set_key_colors(self, colors):
+        """Set the custom effect's color of the keys in {key name: (r, g, b)}; the others keep theirs.
+        The colors show with set_light_effect(277). Not over Bluetooth (use fill() there)."""
+        planes = self.get_key_planes()
+        if not planes:
+            raise AulaError("could not read the per-key colors")
+        for name, rgb in colors.items():
+            _set_key(planes, name, rgb)
+        if not self.set_key_planes(planes):
+            raise AulaError("write failed or read-back differs")
+
+    def set_key_color(self, name, rgb):
+        self.set_key_colors({name: rgb})
+
+    def fill(self, rgb):
+        """Set every key of the custom effect to one color. Only writes, so it works over Bluetooth too."""
+        planes = [0] * 378  # positions without a key stay 0, like the driver writes them
+        for name in KEYS:
+            _set_key(planes, name, rgb)
+        if not self.set_key_planes(planes):
             raise AulaError("write failed or read-back differs")
 
     def set_light_effect(self, code):
@@ -322,6 +389,17 @@ class Usb(_Device):
         self._xfer([10, 0, 0, 1, 0, 0, 2], data)
         time.sleep(0.1)
         return self.get_color_table() == list(data)
+
+    # not verified: per-key headers from the driver (0x0180 = 384 bytes); it reads the planes at offset 7
+    def get_key_planes(self):
+        return self._xfer([134, 0, 0, 1, 0, 128, 1])[7:385]
+
+    def set_key_planes(self, data):
+        if len(data) != 378:
+            raise ValueError("per-key colors are 378 bytes (3 planes of 126)")
+        self._xfer([6, 0, 0, 1, 0, 128, 1], data)
+        time.sleep(0.1)
+        return self.get_key_planes() == list(data)
 
 
 class Ble(_Device):
@@ -385,6 +463,16 @@ class Ble(_Device):
         # Always the whole table, like the driver: the keyboard does not keep the bytes a shorter transfer leaves out.
         return self._send_frames(9, list(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else list(data))
 
+    def get_key_planes(self):
+        raise AulaError("per-key color reads are not supported over Bluetooth; use USB or the 2.4G dongle")
+
+    def set_key_planes(self, data):
+        """Write the per-key colors (378 bytes: planes R, G, B of 126). Write only over Bluetooth."""
+        if len(data) != 378:
+            raise ValueError("per-key colors are 378 bytes (3 planes of 126)")
+        # Padded to 512 bytes (37 frames), like the driver.
+        return self._send_frames(2, list(data) + [0] * 134)
+
     def _send_frames(self, cmd, data, first=0):
         """Write in 14-byte chunks; the keyboard echoes each frame as ack (driver's send_batch).
         With `first`, the chunks are frames first, first+1, ... of a transfer that ends with them:
@@ -433,8 +521,8 @@ class Ble(_Device):
     def _patch(self, frames, change):
         # Frame k sent alone, as the last frame of a (k+1)-frame transfer, updates only bytes 14k..14k+13,
         # so only the frames that hold the field are read and written. Over Bluetooth frames 1-3 and 6
-        # arrive rarely, so reading them can take a minute. shortcut: after a color table write the keyboard
-        # stores a stale settings block instead; a full settings write (restore()) makes this safe again.
+        # arrive rarely, so reading them can take a minute. shortcut: after a color table or per-key write the
+        # keyboard stores a stale settings block instead; a full settings write (restore()) makes this safe again.
         got = self._read_frames(frames)
         data = [None] * 140
         for k in frames:
@@ -475,6 +563,18 @@ class Dongle(Ble):
             return False
         time.sleep(0.3)
         return self.get_color_table() == list(data[:490])
+
+    def get_key_planes(self, timeout=5):
+        got = self._frames([66, 1, 0, 0], 66, 27, timeout)
+        while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
+            pass
+        return [b for i in range(27) for b in got[i]] if len(got) == 27 else None
+
+    def set_key_planes(self, data):
+        if not super().set_key_planes(data):
+            return False
+        time.sleep(0.3)
+        return self.get_key_planes() == list(data)
 
 
 def connect():

@@ -26,6 +26,8 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Write settings | `04 00 00 01 00 80` + block at offset 7 | — |
 | Read effect colors | `8A 00 00 01 00 80 02` | 512-byte color table (not verified, see below) |
 | Write effect colors | `0A 00 00 01 00 00 02` + table at offset 7 | — |
+| Read per-key colors | `86 00 00 01 00 80 01` | 378 bytes, planes R, G, B (not verified) |
+| Write per-key colors | `06 00 00 01 00 80 01` + planes at offset 7 | — |
 
 The driver waits 100 ms after a write. A full read or write takes about 20 ms.
 
@@ -51,8 +53,8 @@ checksum = (0x13 + sum(bytes[0:18])) % 256
 | Write settings | cmd `04`, 128 bytes | echo per frame |
 | Read effect colors | `49 01 00 10` | 35 (bytes 0–489 of the table) |
 | Write effect colors | cmd `09`, 512 bytes (37 frames) | echo per frame |
-| Read per-key RGB | `42 01 00 00` | 27 |
-| Write per-key RGB | cmd `02`, 512 bytes | echo per frame |
+| Read per-key colors | `42 01 00 00` | 27 (378 bytes: planes R, G, B) |
+| Write per-key colors | cmd `02`, 512 bytes (37 frames; bytes 378–511 zero) | echo per frame |
 | Read keymap | `41 01 00 (layer<<4)` | 36 |
 | Write keymap | cmd `01`, 512 bytes, flag = layer | echo per frame |
 | Macros | cmd `03` | echo per frame |
@@ -71,6 +73,10 @@ A write declared as a one-frame transfer (`04 01 00 0E` + bytes 0–13) updates 
 The keyboard stores a transfer when its last frame arrives (`index = total - 1`), and only the frames that were sent are changed. So any frame k can be written on its own as `04 (k+1) k 0E` + bytes 14k–14k+13: the other 114 bytes stay untouched (verified with full reads over the 2.4G dongle for frames 1 and 4). A frame sent with `index >= total` (for example `04 01 01 0E`) is acknowledged but ignored, and so is frame 1 of a declared 10-frame transfer.
 
 This holds only while the last transfer the keyboard received was a settings write. After a color table write, a one-frame settings write (`04 02 01 0E` + bytes 14–27, unchanged) stored a different, older settings block instead (light effect 11, sleep level 2, bytes 56–57 `FF FF`, the same block each time), and the frame sent was not in it. A full settings read in between did not help; a full settings write did, after which one-frame writes worked again. The firmware probably assembles every transfer in one shared buffer and stores the whole buffer, checking it in some way for settings.
+
+A per-key color write has the same effect: right after one, a one-frame settings write (`04 02 01 0E` + bytes 14–27, unchanged) changed 12 bytes of the block, among them the light effect and the sleep timer. A full settings write restored it, and full settings writes after a per-key write keep the block intact.
+
+The per-key tests below explain this: a one-frame write patches a buffer that still holds the data of the last write transfer, whatever its command, and stores that buffer.
 
 The library uses one-frame writes only over Bluetooth, where a full read is not practical: it reads only the frame that holds a field, changes the field and writes that frame back. Frames 1–3 and 6 still arrive rarely, so fields there (Win lock, sleep timer, the brightness and speed of effects 14–20) can take a minute to read. Over 2.4G it reads and writes the whole block.
 
@@ -117,6 +123,20 @@ A one-frame write (`09 02 01 0E` + bytes 14–27) does not keep the other bytes:
 The color flag in the low nibble of an effect's speed byte selects what the effect shows: `7` its built-in colors, `0` its own color (the driver writes only these two). The keyboard's own shortcuts stored `4` and `6`, so `0`–`6` probably pick one of the 7 presets (not checked visually).
 
 Over USB, the driver reads the color table at offset 0 of the reply without skipping the 7-byte header, unlike its other USB reads, and the read header asks for `0x0280` bytes. This library assumes the table starts at offset 7, as in writes. Not verified on a USB connection.
+
+## Per-key colors
+
+The custom effect (`277`) shows one color per key, stored as 378 bytes: three 126-byte planes R, G, B. The key with light position p (from the key table below) has its color at bytes p − 8, 126 + p − 8 and 252 + p − 8. Wireless reads return 27 frames (378 bytes). The driver writes 512 bytes over wireless (37 frames, zeros after byte 377) and zeros for every position without a key, and reads the USB reply from offset 7. The USB headers ask for `0x0180` (384) bytes. Not verified on a USB connection.
+
+The keys' own colors survive a change of effect: the test keyboard had ESC, WASD and the arrows in blue while it showed effect 1.
+
+A one-frame write (`02 02 01 0E` + bytes 14–27) stores the frame and keeps the other bytes only when the last write transfer was also a per-key write. After a settings write, the other bytes of the first frames held the settings block (`00 03 03 02 00 00 04 04 07 00 01 20 01 00` …); after a color table write, they held the color table. So the firmware keeps the last write in one buffer, whatever its command, patches the frame into it and stores the whole buffer. The library always writes the whole planes, and a per-key write leaves the settings block untouched.
+
+## Key table
+
+The driver's `AULA_F75` layout (the F75 has device type `K2` and UUID `3298534883533` in the driver) lists 80 visible keys plus three hidden entries: two ISO keys (`0x32` at position 308, light 83; `0x64` at 312, light 84) and the knob (`0x0700001D` at 344, light 92). Each key has a keymap position and a light position. In the keymap, a key's 4 bytes start at position − 8; in the per-key colors, its color at light position − 8. For every key, position = 4 × light position − 24.
+
+Two entries of the driver's layout are wrong: `0` has position 360 (that of End) and `' "` has position 328 and value `0x31` (those of `\`). The keymap read from the keyboard (`41 01 00 00`) has `0x27` at 252 and `0x34` at 284, as the formula gives. `aula.KEYS` uses the corrected positions.
 
 ## Light effects
 

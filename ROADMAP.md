@@ -38,19 +38,18 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
   | Own color vs. built-in colors | low nibble of the speed byte: `0` own color, `7` built-in | `set_effect_multicolor(effect, on)` | Write |
 
   Findings: the table holds 7 RGB presets per effect (red, green, blue, yellow, magenta, cyan, white), effect k at bytes 21k–21k+20. The driver's own color is the first preset, and it writes flag `0` to show it. The keyboard's own shortcuts stored flags `4` and `6`, so flags 0–6 probably pick one of the 7 presets (not checked visually). A one-frame cmd `09` write does **not** keep the other bytes: the keyboard stored a table made of the settings block, zeros and the frame sent, so color writes always send the whole table. After a color table write, a one-frame settings write stored a stale settings block (the same one each time) instead of patching the current one. A settings read in between did not help; a full settings write did. So the 2.4G setters now write whole blocks, and over Bluetooth the setters should not follow a color table write until a full settings write (`restore()`).
+- [x] Per-key RGB (verified over 2.4G; USB implemented from the driver, not verified):
 
-## 2. Per-key RGB
+  | Feature | Command | Method | BLE |
+  |---|---|---|---|
+  | Read the per-key colors | USB `86 00 00 01 00 80 01`, wireless `42 01 00 00` (27 frames, 378 bytes) | `get_key_planes()`, `get_key_colors()` | No |
+  | Write the per-key colors | USB `06 00 00 01 00 80 01` + 378 bytes, wireless cmd `02`, 512 bytes (37 frames) | `set_key_planes(data)`, `set_key_color(name, rgb)`, `set_key_colors({...})` | Write only (`set_key_planes`) |
+  | One color for every key | same write, no read | `fill(rgb)` | Write |
+  | F75 key table: name, keymap position, light position of the 80 keys | from the driver's `AULA_F75` layout | `KEYS` | — |
 
-Colors of the custom effect (`277`): one RGB value per key, stored as three 126-byte planes (R, G, B) indexed by the key's light position.
+  Findings: the colors are three 126-byte planes R, G, B; the key with light position p sits at p − 8 in each. For every key, keymap position = 4 × light position − 24. The driver's layout has two wrong entries (`0` and `' "`), corrected from the keyboard's own keymap. A one-frame cmd `02` write keeps the other bytes only when the last write was also a per-key write: after a settings or color table write, the keyboard stored that data around the frame. So the firmware keeps the last write transfer in one buffer and patches one-frame writes into it, which also explains the stale settings block: a one-frame settings write right after a per-key write changed 12 bytes of the settings block, as after a color table write. Full settings writes after a per-key write keep the block intact, so the 2.4G setters are safe; over Bluetooth, write the whole block with `restore()` first. The knob (light position 92, no light) is not in `KEYS`.
 
-- [ ] Read the per-key colors (wireless `42`, 27 frames; USB header to extract from the driver)
-- [ ] Write the per-key colors (wireless cmd `02`)
-- [ ] F75 key table: name, keymap position and light position of the 80 keys, from the driver's layout
-- [ ] `set_key_color("ESC", rgb)`, `set_key_colors({...})`, `fill(rgb)`
-
-BLE: write only.
-
-## 3. Keymap
+## 2. Keymap
 
 Remapping on three layers (default, Fn1, Fn2), 4 bytes per key position.
 
@@ -62,7 +61,7 @@ Remapping on three layers (default, Fn1, Fn2), 4 bytes per key position.
 
 BLE: write only.
 
-## 4. Macros
+## 3. Macros
 
 Recorded sequences assigned to keys.
 
@@ -73,13 +72,13 @@ Recorded sequences assigned to keys.
 
 The driver never reads macros back from the keyboard, so reading them may not be possible on any connection.
 
-## 5. Device
+## 4. Device
 
 - [ ] Factory reset (cmd `06`, with its reset modes), behind an explicit confirmation argument
 - [ ] Connection notifications (wireless cmd `0A`): keyboard online/offline on the 2.4G dongle
 - [ ] Battery charging status (second byte of the battery reply)
 
-## 6. Package and quality
+## 5. Package and quality
 
 - [ ] Package layout (`open_aula_f75_api/`) and release on PyPI, like the other `open-*-api` libraries
 - [ ] Typed public API (dataclasses, enums for effects, polling, sleep)
@@ -87,7 +86,7 @@ The driver never reads macros back from the keyboard, so reading them may not be
 - [ ] GitHub Actions: lint and tests
 - [ ] Optional async API
 
-## 7. Compatibility
+## 6. Compatibility
 
 - [ ] Windows: USB, 2.4G and Bluetooth
 - [ ] Linux: USB, 2.4G and Bluetooth (udev rules verified)
