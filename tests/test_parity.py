@@ -1,7 +1,7 @@
 """The same public calls give the same results over USB, the 2.4G dongle and Bluetooth (fake devices).
 
 Every scenario runs on 3 fresh fakes holding the same state and the observations must be equal. The differences
-the hardware causes (README, Limitations) are asserted on their own, not hidden: notification() raises on USB, the
+the hardware causes (docs/limitations.md) are asserted on their own, not hidden: notification() raises on USB, the
 USB battery level is 0 on the keyboard, the color table is 512 bytes on USB and 490 on wireless, settings byte 14
 holds the connection.
 
