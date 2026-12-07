@@ -20,7 +20,7 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 
 | Command | Header | Answer at offset 7 |
 |---|---|---|
-| Read UUID | `82 01 00 01 00 06 00` | 6 bytes, big endian (from the driver's code; not yet read on the keyboard over USB) |
+| Read UUID | `82 01 00 01 00 06 00` | 6 bytes, big endian (verified on the keyboard over USB: `3298534883533`) |
 | Read battery | `87 00 00 01 00 02 00` | level (%), status (see [Battery](#battery)) |
 | Read settings | `84 00 00 01 00 80` | 128-byte settings block |
 | Write settings | `04 00 00 01 00 80` + block at offset 7 | — |
@@ -29,7 +29,7 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Read per-key colors | `86 00 00 01 00 80 01` | 378 bytes, planes R, G, B, then 6 zero bytes |
 | Write per-key colors | `06 00 00 01 00 80 01` + planes at offset 7 | — |
 | Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes |
-| Write keymap | `03 <layer> 00 01 00 F8 01` + 512 bytes at offset 7 | — |
+| Write keymap | `03 <layer> 00 01 00 F8 01` + 512 bytes at offset 7: the header declares 504 bytes (`F8 01`), the report carries 512, ending with `5A A5` at bytes 510–511 (verified on the keyboard) | — |
 | Write macro table | `05 00 00 <pages> <page> <length, 16-bit LE>` + page at offset 7, one report per 512-byte page | — |
 | Read macro table | `85 00 00 01 <page> 00 02` (not used by the driver) | the 512 bytes of the page |
 | Factory reset | `11 <mode> 00 01 00 01 00` | none: the driver reads no answer (see [Factory reset](#factory-reset)) |
@@ -45,14 +45,14 @@ Every packet, in both directions, is 19 bytes:
 checksum = (0x13 + sum(bytes[0:18])) % 256
 ```
 
-`total` is the number of frames in the transfer, `index` the frame number, and `len` the data length in the low nibble (the high nibble carries a flag, such as the layer in keymap writes).
+`total` is the number of frames in the transfer, `index` the frame number, and `len` the data length in the low nibble (the high nibble carries a flag, such as the layer in keymap writes). Replies carry the checksum too, and the library drops frames whose checksum is wrong. In a logged settings reply to `44 01 00 10`, `len` was `1E` (`12` in the last frame), so its high nibble matched the request's; the UUID and battery replies to requests with nibble `0` had nibble `0`. No keymap or macro reply was logged, so it is not known whether they echo the layer or page, and the library does not check it.
 
 - **Reads:** send one request. The keyboard answers with `total` frames carrying the same `cmd`.
 - **Writes:** split the data into 14-byte chunks. The keyboard echoes each frame unchanged as an acknowledgement, and the next chunk is sent after the echo.
 
 | Command | Request | Reply frames |
 |---|---|---|
-| UUID | `05 01 00 00` | 1 (data bytes 0–5: the UUID, big endian) |
+| UUID | `05 01 00 00` | 1 (data bytes 0–5: the UUID, big endian; the write check verified over 2.4G, not yet over Bluetooth with the current code) |
 | Battery | `4A 00 00 00` | 1 (level, status) |
 | Read settings | `44 01 00 10` | 10 |
 | Write settings | cmd `04`, 128 bytes | echo per frame |
@@ -170,7 +170,7 @@ Two entries of the driver's layout are wrong: `0` has position 360 (that of End)
 
 ## Keymap
 
-Three layers: `0` default, `1` Fn1, `2` Fn2. Each holds 4 bytes per key, big endian, the key with keymap position p (from the key table) at bytes p − 8 to p − 5. Reads return 504 bytes, over USB (`0x01F8` in the header, layer in byte 1) and wireless (36 frames). Writes send 512 bytes: the layer, zeros for every position without a key, and `5A A5` at bytes 510–511. Over wireless the layer goes in the high nibble of the `len` byte of every frame (`01 25 00 2E` … for layer 2). The USB commands were verified on the test keyboard: reads match the 2.4G reads byte for byte, and a write to layer 2 was read back.
+Three layers: `0` default, `1` Fn1, `2` Fn2. Each holds 4 bytes per key, big endian, the key with keymap position p (from the key table) at bytes p − 8 to p − 5. Reads return 504 bytes, over USB (`0x01F8` in the header, layer in byte 1) and wireless (36 frames). Writes send 512 bytes: the layer, zeros for every position without a key, and `5A A5` at bytes 510–511. Over USB the write header still declares 504 bytes (`F8 01`, as in the read header) while the report carries all 512 at offset 7, like the driver; this was verified on the keyboard. Over wireless the layer goes in the high nibble of the `len` byte of every frame (`01 25 00 2E` … for layer 2). The USB commands were verified on the test keyboard: reads match the 2.4G reads byte for byte, and a write to layer 2 was read back.
 
 Key values (byte 0 is the type):
 
@@ -193,7 +193,7 @@ Keymap writes leave the settings block, color table and per-key colors untouched
 
 The driver keeps the macros on the computer and writes the whole table to the keyboard after every keymap write that has macros (none when the list is empty). Macro k of its list is slot k; a key plays it with the value `03 mm cc ss` above.
 
-The table starts with a header of 4 bytes per macro, `[offset, length]` as 16-bit little endian numbers, offsets counted from the start of the table (the first is 4 × the number of macros). Each macro is `[name length, name in UTF-8, events]`, and its length covers all of it. A zeroed table has no macros.
+The table starts with a header of 4 bytes per macro, `[offset, length]` as 16-bit little endian numbers, offsets counted from the start of the table (the first is 4 × the number of macros). Each macro is `[name length, name in UTF-8, events]`, and its length covers all of it. A zeroed table has no macros. The library treats a header as invalid when it lists more than 256 macros, its first offset is not a multiple of 4, or a macro starts inside the header or ends past 16 pages: it then reads page 0 only and `decode_macros()` raises.
 
 Each event takes 4 bytes:
 
@@ -205,7 +205,7 @@ Each event takes 4 bytes:
 
 The delay (20 bits, in milliseconds) is the pause after the event: the driver's recorder stores the time until the next event. The driver allows 150 events per macro and sets no limit on the number of macros. Its playback modes are "loop until the key is released" (`repeat`, `4`), "loop until any key is pressed" (`button`, `2`) and "loop times" (`circle`, `1`, played `cc` times); new macros default to `circle` once.
 
-The table is written in 512-byte pages. Over wireless each page is a cmd `03` transfer with the page number in the high nibble of every frame's `len` byte, so at most 16 pages (8192 bytes). The driver sends the last page with its true length; the library pads it to 512 bytes with zeros. With no macros the driver writes nothing, while `set_macros([])` writes one zeroed page, which clears the table. Over USB each page is one report with header `05 00 00 <pages> <page> <length LE>`; the driver does not wait for an answer.
+The table is written in 512-byte pages. Over wireless each page is a cmd `03` transfer with the page number in the high nibble of every frame's `len` byte, so at most 16 pages (8192 bytes). The driver sends the last page with its true length; the library pads it to 512 bytes with zeros. With no macros the driver writes nothing, while `set_macros([])` writes one zeroed page, which clears the table. The driver writes the pages in order. For a table of more than one page the library writes a zeroed page 0 first (an empty table), then pages 1 and up, then the real page 0, so a write that fails partway leaves the old or an empty table, never the new header over old pages. Writing the pages last to first would save a write, but no log shows that the keyboard accepts pages out of order; the extra page-0 write was tested only against fake devices. Over USB each page is one report with header `05 00 00 <pages> <page> <length LE>`; the driver does not wait for an answer.
 
 The driver never reads the macros back. Following the pattern of the other reads (`41`, `42`, `44`, `49` for writes `01`, `02`, `04`, `09`), `43 01 00 (page<<4)` returns 37 frames: the 512 bytes of the page, then 6 bytes that the library ignores. The test keyboard returned zeros for pages 0–2 before any macro was written. After writing a one-page and a two-page table, both pages read back as written, also after a keymap and a settings write in between, so the read returns the stored table and not the last write buffer (verified over the 2.4G dongle).
 
