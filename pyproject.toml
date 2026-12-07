@@ -15,7 +15,7 @@ classifiers = ["Programming Language :: Python :: 3", "Typing :: Typed"]
 Repository = "https://github.com/VoidElle/open-aula-f75-api"
 
 [tool.setuptools]
-packages = ["open_aula_f75_api"]
+packages = ["open_aula_f75_api", "open_aula_f75_api.core", "open_aula_f75_api.connections"]
 
 [tool.setuptools.package-data]
 open_aula_f75_api = ["py.typed"]

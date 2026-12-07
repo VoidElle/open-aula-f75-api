@@ -41,7 +41,7 @@ import sys
 
 import hid
 
-from .constants import (
+from .core.constants import (
     BRIGHTNESS_LEVELS,
     COLOR_EFFECTS,
     COLOR_TABLE_TAIL,
@@ -56,20 +56,20 @@ from .constants import (
     POLLING_RATES,
     SLEEP_TIMES,
 )
-from .enums import Effect
+from .core.enums import Effect
 from .errors import AulaError
-from .keys import DEFAULT_KEYMAP, KEYCODES, KEYS, MODIFIERS, key_name, key_value, macro_key
-from .macros import decode_macros, encode_macros
-from .models import EffectSettings, Macro, MacroEvent, Rgb, Settings, valid
-from .usb import Usb
-from .wireless import Ble, Dongle
+from .core.keys import DEFAULT_KEYMAP, KEYCODES, KEYS, MODIFIERS, key_name, key_value, macro_key
+from .core.macros import decode_macros, encode_macros
+from .core.models import EffectSettings, Macro, MacroEvent, Rgb, Settings, valid
+from .connections.usb import Usb
+from .connections.wireless import Ble, Dongle
 
 # private names, re-exported so code and tests written against the single-file module keep working
-from ._helpers import _bytes, _color_offset, _effect_offset, _keymap_bytes, _keymap_data, _rgb, _set_key  # noqa: F401
-from .device import _D, _Device  # noqa: F401
+from .core._helpers import _bytes, _color_offset, _effect_offset, _keymap_bytes, _keymap_data, _rgb, _set_key  # noqa: F401
+from .connections.device import _D, _Device  # noqa: F401
 from .errors import _check  # noqa: F401
-from .keys import _MEDIA, _USAGES  # noqa: F401
-from .macros import _MACRO_KINDS, _macro_complete, _macro_entries, _macro_event, _macro_pages, _macro_writes  # noqa: F401
+from .core.keys import _MEDIA, _USAGES  # noqa: F401
+from .core.macros import _MACRO_KINDS, _macro_complete, _macro_entries, _macro_event, _macro_pages, _macro_writes  # noqa: F401
 
 __all__ = [
     "AulaError",

@@ -3,7 +3,7 @@ from collections.abc import Sequence
 
 from ._helpers import _bytes
 from .constants import MACRO_MAX_EVENTS, MACRO_PAGES
-from .errors import AulaError, _check
+from ..errors import AulaError, _check
 from .keys import _USAGES, KEYCODES, MODIFIERS
 from .models import Macro, MacroEvent
 

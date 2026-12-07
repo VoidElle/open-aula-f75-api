@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from ._helpers import _effect_offset
 from .constants import BRIGHTNESS_LEVELS, EFFECTS, LEVELS, POLLING_RATES, SLEEP_TIMES
-from .errors import _check
+from ..errors import _check
 
 
 Rgb = tuple[int, int, int]

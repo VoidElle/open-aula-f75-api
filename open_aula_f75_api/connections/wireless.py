@@ -6,12 +6,12 @@ from collections.abc import Sequence
 
 import hid
 
-from ._helpers import _bytes, _keymap_data
-from .constants import COLOR_TABLE_TAIL, LAYERS
+from ..core._helpers import _bytes, _keymap_data
+from ..core.constants import COLOR_TABLE_TAIL, LAYERS
 from .device import _Device
-from .errors import AulaError, _check
-from .macros import _macro_complete, _macro_pages, _macro_writes
-from .models import valid
+from ..errors import AulaError, _check
+from ..core.macros import _macro_complete, _macro_pages, _macro_writes
+from ..core.models import valid
 
 
 class Ble(_Device):

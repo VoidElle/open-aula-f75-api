@@ -1,6 +1,6 @@
 """Private helpers for validation, offsets and keymap bytes."""
 from .constants import COLOR_EFFECTS, EFFECTS, KEYMAP_TAIL, LAYERS
-from .errors import AulaError, _check
+from ..errors import AulaError, _check
 from .keys import DEFAULT_KEYMAP, KEYS
 
 

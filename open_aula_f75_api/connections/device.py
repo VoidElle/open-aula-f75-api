@@ -5,12 +5,12 @@ from typing import TypeVar
 
 import hid
 
-from ._helpers import _color_offset, _effect_offset, _keymap_bytes, _rgb, _set_key
-from .constants import BRIGHTNESS_LEVELS, EFFECTS, F75_UUID, LAYERS, LEVELS, POLLING_RATES, SLEEP_TIMES
-from .errors import AulaError, _check
-from .keys import KEYS, key_name, key_value, macro_key
-from .macros import decode_macros, encode_macros
-from .models import Macro, MacroEvent, Rgb, Settings, valid
+from ..core._helpers import _color_offset, _effect_offset, _keymap_bytes, _rgb, _set_key
+from ..core.constants import BRIGHTNESS_LEVELS, EFFECTS, F75_UUID, LAYERS, LEVELS, POLLING_RATES, SLEEP_TIMES
+from ..errors import AulaError, _check
+from ..core.keys import KEYS, key_name, key_value, macro_key
+from ..core.macros import decode_macros, encode_macros
+from ..core.models import Macro, MacroEvent, Rgb, Settings, valid
 
 
 _D = TypeVar("_D", bound="_Device")

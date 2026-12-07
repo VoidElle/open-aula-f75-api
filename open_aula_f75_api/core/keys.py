@@ -1,6 +1,6 @@
 """Key layout of the F75, key values and the factory keymap."""
 from .constants import MACRO_MODES
-from .errors import _check
+from ..errors import _check
 
 
 # The 80 keys of the F75, row by row: name -> (keymap position, light position), from the driver's AULA_F75 layout.
