@@ -44,11 +44,13 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 
 **Confirmed working on an AULA F75** (device UUID `3298534883533`), macOS 27.2, Python 3.13:
 
-| Connection | VID:PID | Name | Status |
-|---|---|---|---|
-| USB | `0x258A:0x010C` | Gaming Keyboard | Settings, color table, per-key colors, keymap and macro table read and written, verified, about 20 ms per transfer |
-| Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | The whole API, verified on the keyboard: `info()`, `settings()`, the settings setters, effect colors, per-key colors and `fill()`, `keymap()`, `remap()`, `assign_macro()`, `reset_layer()`, `macros()`, `set_macros()` and `backup_restore.py` backup and restore, each change restored and checked byte for byte. Much slower: seconds to minutes per read (see [Limitations](#limitations-read-this-first)) |
-| 2.4G dongle | `0x3554:0xFA09` | 2.4G Wireless Receiver | Reads and writes OK, about 50 ms for a full read (same protocol as Bluetooth, no frame loss) |
+| Connection | VID:PID | HID name | Whole API verified | Notifications | Full read | Setter (write + read-back) | Backup / restore |
+|---|---|---|---|---|---|---|---|
+| USB | `0x258A:0x010C` | Gaming Keyboard | Yes | No (USB sends none) | about 20 ms | about 0.15 s | 0.2 s / 1 s |
+| 2.4G dongle | `0x3554:0xFA09` | 2.4G Wireless Receiver | Yes | Yes | about 50 ms | about 2 s | 1.7 s / 6.4 s |
+| Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Yes | Yes | 3 s to 5 min | 13–72 s | 11 min / 7 min |
+
+"Whole API verified" means every read and write was run on the keyboard over that connection, each change read back and restored, and the same parity script gave identical results on all three. Not verified anywhere: macro playback and `factory_reset()`. Bluetooth is slow because it loses most frames of long replies, so reads repeat until every frame has arrived (see [Limitations](#limitations-read-this-first)).
 
 **Windows and Linux: untested.** The library only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](#installation)). If you try it, please open an issue.
 
