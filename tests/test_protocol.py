@@ -16,6 +16,10 @@ def dongle():
     return aula.Dongle(FakeWireless())
 
 
+def ble():
+    return aula.Ble(FakeWireless(drop=True))  # loses most frames of each reply, like the keyboard over Bluetooth
+
+
 def changed(before, after):
     return {i: b for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b}
 
@@ -111,7 +115,7 @@ SETTERS = [
 ]
 
 
-@pytest.mark.parametrize("make", [usb, dongle])
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 @pytest.mark.parametrize("setter, expected", SETTERS)
 def test_setter_bytes(make, setter, expected):
     kb = make()
@@ -139,17 +143,6 @@ def test_set_settings():
     assert changed(settings_block(), kb.h.mem["settings"]) == {15: 1, 24: 20}
 
 
-def test_bluetooth_writes_only_the_frame_of_the_field():
-    kb = aula.Ble(FakeWireless())
-    kb.set_sleep_timer(60)  # byte 24: frame 1, sent alone as the last frame of a 2-frame transfer
-    expected = settings_block()[14:28]
-    expected[10] = 2
-    assert kb.h.frames(4) == [frame(4, 2, 1, 14, *expected)]
-    kb.set_mac_mode(True)  # bytes 0-13: one 1-frame transfer
-    assert kb.h.frames(4)[1] == frame(4, 1, 0, 14, 1, *settings_block()[1:14])
-    assert changed(settings_block(), kb.h.mem["settings"]) == {0: 1, 24: 2}
-
-
 def test_restore_sets_the_connection_byte():
     backup = settings_block()
     backup[14], backup[24] = 0, 20  # made over USB
@@ -168,7 +161,7 @@ def test_valid():
         assert not aula.valid(bad)
 
 
-@pytest.mark.parametrize("make", [usb, dongle, lambda: aula.Ble(FakeWireless())])
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 def test_set_basic_refuses_malformed_blocks(make):
     kb = make()
     for bad in (settings_block()[:127], [True] + settings_block()[1:], settings_block()[:126] + [0, 0]):
@@ -177,8 +170,9 @@ def test_set_basic_refuses_malformed_blocks(make):
     assert kb.h.mem["settings"] == settings_block() and not kb.h.writes[1:]
 
 
-def test_dongle_set_basic_verifies_the_whole_block():
-    kb = dongle()
+@pytest.mark.parametrize("make", [dongle, ble])
+def test_wireless_set_basic_verifies_the_whole_block(make):
+    kb = make()
     write = kb.h.write
 
     def drop_byte_100(data):  # a keyboard that does not store byte 100
@@ -192,50 +186,45 @@ def test_dongle_set_basic_verifies_the_whole_block():
     assert not kb.set_basic(block)
 
 
-# Bluetooth one-frame writes and the keyboard's shared write buffer
+# Bluetooth: dropped frames and the keyboard's shared write buffer
 
 
-def test_bluetooth_one_frame_write_refuses_after_another_write():
+def test_bluetooth_reads_merge_replies_until_complete():
+    kb = ble()
+    assert kb.get_basic() == settings_block() and kb.h.asks > 1
+    assert kb.get_keymap(1) == kb.h.mem["keymap"][1] and kb.get_color_table() == kb.h.mem["colors"][:490]
+
+
+def test_bluetooth_reads_never_return_partial_data():
     kb = aula.Ble(FakeWireless())
-    kb.fill((1, 2, 3))
-    for setter in (lambda: kb.set_light_effect(277), lambda: kb.set_sleep_timer(60), lambda: kb.set_mac_mode(True)):
-        with pytest.raises(aula.AulaError, match="restore"):
-            setter()
-    assert kb.h.mem["settings"] == settings_block()  # nothing stale was stored
+    write = kb.h.write
 
+    def lose_frame_5(data):
+        write(data)
+        kb.h.reports = [r for r in kb.h.reports if r[:3] != [0x44, 10, 5]]
 
-def test_bluetooth_setters_work_after_a_settings_write():
-    kb = aula.Ble(FakeWireless())
-    kb.set_light_effect(277)  # before fill(): safe
-    kb.fill((1, 2, 3))
-    kb.restore(settings_block())
-    kb.set_light_effect(277)
-    kb.set_win_lock(True)
-    assert changed(settings_block(), kb.h.mem["settings"]) == {9: 1, 10: 0x15, 14: 2, 15: 1}
-
-
-def test_bluetooth_failed_write_leaves_the_buffer_unknown(monkeypatch):
-    clock = iter(range(10**6))
-    monkeypatch.setattr(aula.time, "time", lambda: next(clock) / 10)  # skip the 1.5 s waits for an echo
-    kb = aula.Ble(FakeWireless())
-    kb.h.write = lambda data: None  # no echo
-    assert not kb.set_key_planes([0] * 378)
-    assert kb._last_write == -1
-    del kb.h.write
-    with pytest.raises(aula.AulaError, match="restore"):
+    kb.h.write = lose_frame_5
+    assert kb.get_basic(timeout=5) is None
+    with pytest.raises(aula.AulaError, match="could not read settings"):
         kb.set_mac_mode(True)
+    assert not kb.h.frames(4)  # nothing written
 
 
-def test_bluetooth_detects_a_stale_buffer_from_an_earlier_session():
-    kb = aula.Ble(FakeWireless(buffer=[i % 256 for i in range(512)]))  # per-key planes written before connecting
-    with pytest.raises(aula.AulaError, match="stale"):
-        kb.set_mac_mode(True)
+def test_bluetooth_setters_write_the_whole_block_whatever_the_buffer_holds():
+    # The keyboard keeps the last write of any command in one buffer; an earlier session may have left per-key colors
+    # there. Setters write the whole block, so no stale byte is stored.
+    kb = aula.Ble(FakeWireless(buffer=[i % 256 for i in range(512)], drop=True))
+    kb.fill((1, 2, 3))
+    kb.set_mac_mode(True)
+    kb.set_sleep_timer(60)
+    assert changed(settings_block(), kb.h.mem["settings"]) == {0: 1, 24: 2}
+    assert len(kb.h.frames(4)) == 20 and all(f[1] == 10 for f in kb.h.frames(4))
 
 
 def test_fake_one_frame_write_patches_the_last_write_buffer():
     kb = dongle()
     kb.fill((1, 2, 3))
-    assert kb._send_frames(4, [0] * 14, 1)  # what Ble._patch would send, without its guard
+    kb.h.write([0x13] + frame(4, 2, 1, 14))  # frame 1 sent alone, as the last frame of a 2-frame transfer
     assert kb.h.mem["settings"][:14] == kb.h.mem["planes"][:14] != settings_block()[:14]
 
 
@@ -250,7 +239,7 @@ def test_usb_color_table_offset():
     assert kb.h.mem["colors"] == [1] * 490 + aula.COLOR_TABLE_TAIL
 
 
-@pytest.mark.parametrize("make", [usb, dongle])
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 def test_effect_colors(make):
     kb = make()
     assert kb.get_effect_color(1) == (21, 22, 23)  # effect k at 21k
@@ -275,7 +264,7 @@ def test_wireless_color_write_sends_the_whole_table():
 # Per-key planes
 
 
-@pytest.mark.parametrize("make", [usb, dongle])
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 def test_key_planes(make):
     kb = make()
     kb.set_key_color("ESC", (10, 20, 30))  # light position 8: index 0 of each plane
@@ -288,8 +277,9 @@ def test_key_planes(make):
         kb.set_key_color("NOPE", (1, 2, 3))
 
 
-def test_fill():
-    kb = dongle()
+@pytest.mark.parametrize("make", [dongle, ble])
+def test_fill(make):
+    kb = make()
     kb.fill((7, 8, 9))
     planes, lit = kb.h.mem["planes"], {p - 8 for _, p in aula.KEYS.values()}
     for i in range(126):
@@ -313,7 +303,7 @@ def test_key_values():
             aula.key_value(bad)
 
 
-@pytest.mark.parametrize("make", [usb, dongle])
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 def test_remap(make):
     kb = make()
     kb.remap(2, "ESC", "LCTRL+C")  # keymap position 8: bytes 0-3, big endian
@@ -331,8 +321,9 @@ def test_wireless_keymap_frames_carry_the_layer():
     assert frames[-1][4 : 4 + (frames[-1][3] & 0x0F)][-2:] == [0x5A, 0xA5]  # 512 bytes ending with the marker
 
 
-def test_reset_layer():
-    kb = dongle()
+@pytest.mark.parametrize("make", [dongle, ble])
+def test_reset_layer(make):
+    kb = make()
     kb.reset_layer(0)
     assert kb.keymap(0) == {name: name for name in aula.KEYS}
     kb.reset_layer(2)
@@ -360,8 +351,9 @@ def test_macros_round_trip():
             aula.encode_macros(bad)
 
 
-def test_set_macros_over_the_dongle():
-    kb = dongle()
+@pytest.mark.parametrize("make", [dongle, ble])
+def test_set_macros_wireless(make):
+    kb = make()
     macros = [(f"m{i}", [("A", "down", i), ("A", "up", 0)] * 20) for i in range(5)]  # 2 pages
     kb.set_macros(macros)
     pages = {f[3] >> 4 for f in kb.h.frames(3)}
@@ -370,8 +362,9 @@ def test_set_macros_over_the_dongle():
     assert kb.macros() == [] and not any(kb.h.mem["macros"][:512])
 
 
-def test_assign_macro():
-    kb = dongle()
+@pytest.mark.parametrize("make", [dongle, ble])
+def test_assign_macro(make):
+    kb = make()
     kb.assign_macro(2, "CAPS", 3, "button")
     assert kb.keymap(2)["CAPS"] == "MACRO 3 button 1"
     with pytest.raises(ValueError):

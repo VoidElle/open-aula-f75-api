@@ -62,15 +62,17 @@ class FakeWireless(FakeHid):
 
     Like the firmware, it keeps the last write transfer of any command in one buffer: each written frame patches the
     buffer, and the frame with index total - 1 stores the whole buffer in the target region. Reads leave it alone.
-    `buffer` (default: the settings block) is what the buffer holds at connect, left by an earlier session."""
+    `buffer` (default: the settings block) is what the buffer holds at connect, left by an earlier session.
+    With drop=True it loses most frames of each read reply, like the keyboard over Bluetooth: frame 0 always comes,
+    frame i only in one reply of four, so a read completes only by re-asking and merging replies."""
 
     READS = {0x44: ("settings", 10), 0x49: ("colors", 35), 0x42: ("planes", 27), 0x41: ("keymap", 36),
              0x43: ("macros", 37), 0x4A: ("battery", 1), 0x05: ("hello", 1)}
     WRITES = {4: "settings", 9: "colors", 2: "planes", 1: "keymap", 3: "macros"}
 
-    def __init__(self, prefix=False, online=True, buffer=None):
+    def __init__(self, prefix=False, online=True, buffer=None, drop=False):
         super().__init__()
-        self.mem, self.prefix, self.online = memory(), prefix, online
+        self.mem, self.prefix, self.online, self.drop, self.asks = memory(), prefix, online, drop, 0
         self.buffer = list(buffer or self.mem["settings"]) + [0] * 518
 
     def _region(self, name, flag):
@@ -94,7 +96,10 @@ class FakeWireless(FakeHid):
             if name == "hello" and not self.online:
                 return
             region, base = self._region(name, length >> 4)
+            self.asks += 1
             for i in range(n):
+                if self.drop and i and (i + self.asks) % 4:
+                    continue
                 chunk = list(region[base + 14 * i : base + 14 * i + 14])
                 self.reports.append(frame(cmd, n, i, 14, *chunk + [0] * (14 - len(chunk))))
         elif cmd in self.WRITES:
