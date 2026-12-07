@@ -187,6 +187,25 @@ The tests run without a keyboard, against fake HID devices that answer like the 
 
 Common errors and their fixes: [docs/troubleshooting.md](docs/troubleshooting.md).
 
+## Contributing
+
+Contributions are welcome.
+
+### How to help
+
+- **Report bugs** via [GitHub Issues](https://github.com/VoidElle/open-aula-f75-api/issues), with the connection (USB, 2.4G or Bluetooth), the output of [`examples/info.py`](examples/info.py) and the full error.
+- **Test other systems and models:** Windows, Linux, the F75 Max, ISO layouts or other AULA keyboards. Open an issue saying what worked and what did not.
+- **Submit PRs** for fixes and improvements via [GitHub Pull requests](https://github.com/VoidElle/open-aula-f75-api/pulls).
+- **Improve the documentation** in this README and in [`docs/`](docs).
+
+### Development
+
+1. Fork and clone the repository, and create the environment (see [Installation](#installation)).
+2. Create a feature branch: `git checkout -b feature/name`.
+3. Run the checks before every commit (see [Tests](#tests)): `.venv/bin/ruff check .` and `.venv/bin/python -m pytest`. New behavior needs a test against the fake devices in [`tests/fakehid.py`](tests/fakehid.py).
+4. If you test on a real keyboard, take a backup first with [`examples/backup_restore.py`](examples/backup_restore.py) and restore it after. Never run `factory_reset()` on a keyboard you need.
+5. Submit a PR with a clear description, saying which connections you tested on a keyboard, if any.
+
 ## Documentation
 
 - [docs/api.md](docs/api.md): every member of the package, with its arguments and errors.
