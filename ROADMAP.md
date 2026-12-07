@@ -115,8 +115,8 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 - [ ] Values the keyboard stores that the setters cannot write back: low latency byte `2` (the setter writes `3` or `1`) and color flag `6` (the setter writes `7` or `0`), both seen on the test keyboard; `restore()` writes them back
 - [ ] Fn1 key types `7` and `8`: decode the keyboard functions
 - [ ] Knob: name it in `KEYS` or a separate table (position 344, `0x0700001D`)
-- [x] UUID check over 2.4G: `uuid()` returned `3298534883533` and a write passed the check
-- [ ] UUID check over USB and Bluetooth with the current code: `uuid()` returns `3298534883533` and a write works after it (the value was read over Bluetooth before; the USB reply format, header echo then 6 bytes big endian at offset 7, comes from the driver's code only)
+- [x] UUID check over 2.4G and USB: `uuid()` returned `3298534883533` and a write passed the check (USB reply: header echo, then 6 bytes big endian at offset 7)
+- [ ] UUID check over Bluetooth with the current code: `uuid()` returns `3298534883533` and a write works after it (the value was read over Bluetooth before)
 
 ## Release
 
