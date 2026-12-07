@@ -30,6 +30,7 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Write per-key colors | `06 00 00 01 00 80 01` + planes at offset 7 | — |
 | Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes (not verified) |
 | Write keymap | `03 <layer> 00 01 00 F8 01` + 512 bytes at offset 7 | — |
+| Write macro table | `05 00 00 <pages> <page> <length, 16-bit LE>` + page at offset 7, one report per 512-byte page | — (not verified) |
 
 The driver waits 100 ms after a write. A full read or write takes about 20 ms.
 
@@ -59,7 +60,8 @@ checksum = (0x13 + sum(bytes[0:18])) % 256
 | Write per-key colors | cmd `02`, 512 bytes (37 frames; bytes 378–511 zero) | echo per frame |
 | Read keymap | `41 01 00 (layer<<4)` | 36 (504 bytes) |
 | Write keymap | cmd `01`, 512 bytes (37 frames), layer in the high nibble of every frame's `len` byte | echo per frame |
-| Macros | cmd `03` | echo per frame |
+| Read macro table | `43 01 00 (page<<4)` (not used by the driver) | 37 (the 512 bytes of the page, then 6 bytes that are ignored) |
+| Write macro table | cmd `03`, one transfer per 512-byte page (37 frames), page number in the high nibble of every frame's `len` byte | echo per frame |
 | Factory reset | `06 01 00 <mode>` | — (not used by this tool) |
 
 The keyboard also sends unsolicited frames with `cmd = 0x0A`, which are status notifications such as connection changes.
@@ -151,7 +153,7 @@ Key values (byte 0 is the type):
 | `00` | `00 mm 00 uu` | HID keyboard usage `uu` with the modifier bits `mm` (`01` LCtrl, `02` LShift, `04` LAlt, `08` LWin, `10` RCtrl, `20` RShift, `40` RAlt, `80` RWin). A modifier alone is `00 mm 00 00`, a combination both, for example `00 04 00 2B` Alt+Tab. The driver's preset combinations put the key in byte 2 (`00 01 06 00` Ctrl+C), the keyboard's own in byte 3 |
 | `01` | `01 bb 01 00` | mouse button `bb`: `1` left, `2` right, `3` middle, `4` back, `5` forward |
 | `02` | `02 00 uu uu` | consumer (media) usage, for example `E2` mute, `E9` volume up, `CD` play/pause, `223` browser |
-| `03` | `03 mm cc ss` | macro slot `ss`, played in mode `mm` (driver names: `4` repeat, `2` button, `1` circle) `cc` times |
+| `03` | `03 mm cc ss` | macro slot `ss`, played in mode `mm` (driver names: `1` circle, `cc` times; `4` repeat, while the key is held; `2` button, until any key is pressed), see [Macros](#macros) |
 | `07`, `08` | — | keyboard functions in the Fn1 layer (for example `08 03 02 00` on F5, `07 00 00 04` on Esc); probably lighting and connection controls, not decoded |
 | `0D` | `0D 00 00 00`, `0D 01 00 00` | Fn keys (`Fn` and `Fn1` in the driver) |
 
@@ -160,6 +162,28 @@ The default layer of the test keyboard is the 80 keys of the key table with thei
 The driver has no reset command for the keymap (the only reset is the factory reset, `06` wireless, `11` over USB). Its reset writes its own default table for the layer. For Fn1 that table differs from the keyboard's (no PrtSc, ScrLk, Pause, Insert or Home, and functions on keys that have none on the keyboard), and its default layer has the two wrong key positions above. `reset_layer()` writes the keymap read from the test keyboard instead (`aula.DEFAULT_KEYMAP`).
 
 Keymap writes leave the settings block, color table and per-key colors untouched, and full settings writes after a keymap write work (verified over the 2.4G dongle). A write to one layer leaves the other two unchanged. A layer write over the dongle takes about 1 s (37 acknowledged frames).
+
+## Macros
+
+The driver keeps the macros on the computer and writes the whole table to the keyboard after every keymap write that has macros (none when the list is empty). Macro k of its list is slot k; a key plays it with the value `03 mm cc ss` above.
+
+The table starts with a header of 4 bytes per macro, `[offset, length]` as 16-bit little endian numbers, offsets counted from the start of the table (the first is 4 × the number of macros). Each macro is `[name length, name in UTF-8, events]`, and its length covers all of it. A zeroed table has no macros.
+
+Each event takes 4 bytes:
+
+| Byte | Meaning |
+|---|---|
+| 0 | high nibble: `0` key down, `8` key up, `1` modifier down, `9` modifier up, `2` mouse button down, `A` mouse button up; low nibble: delay bits 16–19 |
+| 1–2 | delay bits 8–15 and 0–7 |
+| 3 | HID usage for keys; `E0`–`E7` for modifiers (LCtrl, LShift, LAlt, LWin, RCtrl, RShift, RAlt, RWin); a bit mask for mouse buttons (`1` left, `2` right, `4` middle, `8` back, `10` forward) |
+
+The delay (20 bits, in milliseconds) is the pause after the event: the driver's recorder stores the time until the next event. The driver allows 150 events per macro and sets no limit on the number of macros. Its playback modes are "loop until the key is released" (`repeat`, `4`), "loop until any key is pressed" (`button`, `2`) and "loop times" (`circle`, `1`, played `cc` times); new macros default to `circle` once.
+
+The table is written in 512-byte pages. Over wireless each page is a cmd `03` transfer with the page number in the high nibble of every frame's `len` byte, so at most 16 pages (8192 bytes); the driver sends the last page unpadded, the library pads every page to 512 bytes. Over USB each page is one report with header `05 00 00 <pages> <page> <length LE>`; the driver does not wait for an answer (not verified).
+
+The driver never reads the macros back. Following the pattern of the other reads (`41`, `42`, `44`, `49` for writes `01`, `02`, `04`, `09`), `43 01 00 (page<<4)` returns 37 frames: the 512 bytes of the page, then 6 bytes that the library ignores. The test keyboard returned zeros for pages 0–2 before any macro was written. After writing a one-page and a two-page table, both pages read back as written, also after a keymap and a settings write in between, so the read returns the stored table and not the last write buffer (verified over the 2.4G dongle). No USB read command is known.
+
+Macro writes leave the settings block, color table, per-key colors and the three keymap layers untouched (verified over the 2.4G dongle). A one-page write takes about 0.8 s, a two-page write about 1.4 s. The macros were not played, so the playback modes and delays were not checked on the keyboard.
 
 ## Light effects
 

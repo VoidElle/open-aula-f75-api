@@ -61,16 +61,17 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
   Findings: layers are 0 default, 1 Fn1, 2 Fn2, and the key with keymap position p sits at p − 8. Writes end with `5A A5` at bytes 510–511. The driver has no keymap reset command: it writes its own default table, which for Fn1 differs from the test keyboard's (no PrtSc, ScrLk, Pause, Insert, Home), so `reset_layer()` writes the keymap read from the keyboard (`DEFAULT_KEYMAP`), byte-identical to it on all three layers. Fn2 is empty and unreachable on the factory keymap. Combinations put the key in byte 3 on the keyboard and in byte 2 in the driver's presets; `key_name()` reads both. The Fn1 layer holds keyboard functions of types `7` and `8` (probably lighting and connection controls), not decoded. Keymap writes leave the settings block, color table, per-key colors and the other layers intact, and full settings writes after them work. The knob (position 344, `0x0700001D`) is not in `KEYS`.
 
-## 3. Macros
+- [x] Macros (verified over 2.4G, except playback; USB and Bluetooth implemented from the driver, not verified):
 
-Recorded sequences assigned to keys.
+  | Feature | Command | Method | BLE |
+  |---|---|---|---|
+  | Macro encoding: name, key, modifier and mouse button down/up events with delays (4 bytes per event) | header of `[offset, length]` per macro, then `[name length, UTF-8 name, events]` | `encode_macros(macros)`, `decode_macros(data)` | — |
+  | Write the macro table | wireless cmd `03`, 512-byte pages (37 frames), page in the high nibble of each frame's `len` byte; USB `05 00 00 <pages> <page> <length LE>` + page | `set_macros(macros)`, `set_macro_table(data)` | Write only |
+  | Read the macro table | wireless `43 01 00 (page<<4)` (37 frames per page; not used by the driver) | `macros()`, `get_macro_table()` | No |
+  | Playback modes | key value `03 mm cc ss`: `1` circle (`cc` times), `4` repeat (while held), `2` button (until any key is pressed) | `macro_key(slot, mode, count)` | — |
+  | Assign a macro to a key | keymap value type `3` | `assign_macro(layer, key, slot, mode, count)` | No (needs a keymap read) |
 
-- [ ] Macro encoding: name, key down/up events with delays (4 bytes per event)
-- [ ] Write the macro table (cmd `03`, 512-byte pages)
-- [ ] Playback modes: once, while held, repeat N times
-- [ ] Assign a macro to a key (keymap value type `3`; the value is encoded by `macro_key()`, the macro table is not written yet)
-
-The driver never reads macros back from the keyboard, so reading them may not be possible on any connection.
+  Findings: the driver never reads macros, but `43` (the read counterpart of `03`, like `41`/`01` for the keymap) returns the stored table page by page, also after other writes, so it is not the last write buffer. The test keyboard had an empty (zeroed) table. Each event is `[kind | up flag | delay bits 16–19, delay bits 8–15, delay bits 0–7, code]`, the delay being the pause after the event in ms; kinds are key (HID usage), modifier (`E0`–`E7`) and mouse button (bit mask). The driver's mode names are misleading: "circle" is "loop times", "repeat" loops until the key is released and "button" until any key is pressed; `macro_key()` now defaults to circle once, like the driver. The driver allows 150 events per macro; wireless writes allow 16 pages (8192 bytes). It writes the whole table after every keymap write when it has macros; the library pads every page to 512 bytes and writes the whole table. Macro writes leave the settings block, color table, per-key colors and keymap layers intact. Not verified: playback (no macro was played: modes and delays come from the driver), the USB write (no USB read is known, so it cannot be checked) and Bluetooth.
 
 ## 4. Device
 

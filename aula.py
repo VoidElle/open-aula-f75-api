@@ -23,6 +23,10 @@ has its color at [p-8], [126+p-8], [252+p-8].
 Keymap (3 layers: 0 default, 1 Fn1, 2 Fn2): 4 bytes per key, big endian, the key with keymap position p at [p-8].
 Reads return 504 bytes; writes send 512, ending with 0x5A 0xA5. Wireless writes carry the layer in the high nibble
 of each frame's length byte.
+
+Macro table: a header of [offset, length] per macro (16-bit little endian, offsets from the table start), then each
+macro as [name length, UTF-8 name, 4 bytes per event]; macro k of the table is slot k. Written in 512-byte pages
+(wireless cmd 0x03 with the page in the high nibble of the length byte; USB cmd 0x05); read over wireless with 0x43.
 """
 import ctypes
 import sys
@@ -114,9 +118,17 @@ KEYCODES = {
     "MOUSE_LEFT": 0x01010100, "MOUSE_RIGHT": 0x01020100, "MOUSE_MIDDLE": 0x01030100, "MOUSE_BACK": 0x01040100,
     "MOUSE_FORWARD": 0x01050100, "FN": 0x0D000000, "FN1": 0x0D010000,
 }
-# Macro key (type 3): [3, mode, count, slot]. The driver's mode names; "button" probably plays while held,
-# "circle" probably loops until pressed again.
-MACRO_MODES = {"repeat": 4, "button": 2, "circle": 1}
+# Macro key (type 3): [3, mode, count, slot], with the driver's mode names: "circle" plays the macro `count` times,
+# "repeat" loops it while the key is held, "button" loops it until any key is pressed.
+MACRO_MODES = {"circle": 1, "button": 2, "repeat": 4}
+MACRO_MAX_EVENTS = 150  # per macro, the driver's limit
+MACRO_PAGES = 16  # 512-byte pages; wireless writes carry the page number in 4 bits
+# Macro event: [kind | 0x80 if up | delay bits 16-19, delay bits 8-15, delay bits 0-7, code], from the driver.
+# Kinds: 0x00 key (HID usage), 0x10 modifier (usage 0xE0-0xE7), 0x20 mouse button (bit mask).
+_MACRO_KINDS = {
+    0x00: _USAGES, 0x10: {n: 0xE0 + i for i, n in enumerate(MODIFIERS)},
+    0x20: {n: 1 << (KEYCODES[n] >> 16 & 0xFF) - 1 for n in KEYCODES if n.startswith("MOUSE_")},
+}
 LAYERS = (0, 1, 2)  # default, Fn1, Fn2
 # Keymap tail: reads return 504 bytes, writes send 512 ending with the 0x5A 0xA5 marker, like the driver.
 KEYMAP_TAIL = [0] * 6 + [0x5A, 0xA5]
@@ -174,11 +186,72 @@ def key_value(key):
     return value
 
 
-def macro_key(slot, mode="repeat", count=1):
-    """Value of a key that plays macro `slot` (0-255), in a mode of MACRO_MODES, `count` times (1-255)."""
+def macro_key(slot, mode="circle", count=1):
+    """Value of a key that plays macro `slot` (0-255) in a mode of MACRO_MODES: "circle" `count` times (1-255),
+    "repeat" while held, "button" until any key is pressed. The default plays it once."""
     _check(slot, range(256), "macro slot")
     _check(count, range(1, 256), "macro count")
     return 0x03000000 | MACRO_MODES[_check(mode, MACRO_MODES, "macro mode")] << 16 | count << 8 | slot
+
+
+def _macro_event(key, action, delay):
+    kind = next((k for k, names in _MACRO_KINDS.items() if key in names), None)
+    if kind is None:
+        raise ValueError(f"unknown macro key {key!r}; valid: keys and modifiers of KEYCODES, MOUSE_* buttons")
+    up = {"down": 0, "up": 0x80}[_check(action, ("down", "up"), "macro action")]
+    if not isinstance(delay, int) or not 0 <= delay < 1 << 20:
+        raise ValueError(f"invalid macro delay {delay!r}; expected 0-1048575 ms")
+    return [kind | up | delay >> 16, delay >> 8 & 0xFF, delay & 0xFF, _MACRO_KINDS[kind][key]]
+
+
+def encode_macros(macros):
+    """Macro table bytes of [(name, [(key, "down" or "up", delay_ms), ...]), ...]; macro k plays from slot k.
+    The delay is the pause after the event, as the driver records it. Keys: KEYCODES keys and modifiers, MOUSE_*."""
+    if len(macros) > 256:
+        raise ValueError("at most 256 macros (slots 0-255)")
+    bodies = []
+    for name, events in macros:
+        raw = list(name.encode())
+        if len(raw) > 255 or len(events) > MACRO_MAX_EVENTS:
+            raise ValueError(f"macro {name!r}: name up to 255 bytes, up to {MACRO_MAX_EVENTS} events")
+        bodies.append([len(raw)] + raw + [b for e in events for b in _macro_event(*e)])
+    table, offset = [], 4 * len(bodies)
+    for body in bodies:
+        table += [offset & 0xFF, offset >> 8, len(body) & 0xFF, len(body) >> 8]
+        offset += len(body)
+    table += [b for body in bodies for b in body]
+    if len(table) > 512 * MACRO_PAGES:
+        raise ValueError(f"the macro table has {len(table)} bytes; at most {512 * MACRO_PAGES}")
+    return table
+
+
+def _macro_entries(data):
+    """(offset, length) of each macro in a table; the first offset gives the number of macros (0 if zeroed)."""
+    n = min((data[0] | data[1] << 8) // 4, len(data) // 4) if len(data) >= 4 else 0
+    return [(data[4 * i] | data[4 * i + 1] << 8, data[4 * i + 2] | data[4 * i + 3] << 8) for i in range(n)]
+
+
+def decode_macros(data):
+    """Inverse of encode_macros(): [(name, [(key, action, delay_ms), ...]), ...]. Unknown codes are shown as hex."""
+    names = {k: {c: n for n, c in codes.items()} for k, codes in _MACRO_KINDS.items()}
+    macros = []
+    for o, size in _macro_entries(data):
+        body = data[o : o + size] or [0]
+        events = []
+        for i in range(1 + body[0], len(body) - 3, 4):
+            b0, hi, lo, code = body[i : i + 4]
+            key = names.get(b0 & 0x70, {}).get(code, f"0x{b0 & 0x70:02X}:{code:02X}")
+            events.append((key, "up" if b0 & 0x80 else "down", (b0 & 0x0F) << 16 | hi << 8 | lo))
+        macros.append((bytes(body[1 : 1 + body[0]]).decode(errors="replace"), events))
+    return macros
+
+
+def _macro_pages(data):
+    """The table padded with zeros to whole 512-byte pages (at least one, so [] clears the table)."""
+    if len(data) > 512 * MACRO_PAGES:
+        raise ValueError(f"the macro table has at most {512 * MACRO_PAGES} bytes")
+    data = list(data) + [0] * (-len(data) % 512 if data else 512)
+    return [data[i : i + 512] for i in range(0, len(data), 512)]
 
 
 def _keymap_bytes(layer):
@@ -467,6 +540,23 @@ class _Device:
         if not self.set_keymap(layer, _keymap_bytes(layer)):
             raise AulaError("write failed or read-back differs")
 
+    def macros(self):
+        """The macro table as [(name, [(key, action, delay_ms), ...]), ...]; slot k is item k. Over 2.4G only."""
+        data = self.get_macro_table()
+        if data is None:
+            raise AulaError("could not read the macro table")
+        return decode_macros(data)
+
+    def set_macros(self, macros):
+        """Write the whole macro table, replacing every macro on the keyboard: item k plays from slot k
+        (assign_macro(..., k)). Items: (name, [(key, "down" or "up", delay_ms), ...]). set_macros([]) clears it."""
+        if not self.set_macro_table(encode_macros(macros)):
+            raise AulaError("write failed or read-back differs")
+
+    def assign_macro(self, layer, key, slot, mode="circle", count=1):
+        """Make `key` play macro `slot` on a layer (see macro_key()). Writes the whole layer. Not over Bluetooth."""
+        self.remap(layer, key, macro_key(slot, mode, count))
+
     def set_light_effect(self, code):
         if code not in EFFECTS:
             raise ValueError(f"effect {code} is not supported on the F75; valid codes: {sorted(EFFECTS)}")
@@ -548,6 +638,17 @@ class Usb(_Device):
         time.sleep(0.1)
         return self.get_keymap(layer) == data[:504]
 
+    def get_macro_table(self):
+        raise AulaError("macro reads are not known over USB; use the 2.4G dongle")
+
+    def set_macro_table(self, data):
+        # not verified: header from the driver, [5, 0, 0, pages, page, length (16-bit LE)]; no read-back over USB
+        pages = _macro_pages(data)
+        for i, page in enumerate(pages):
+            self._xfer([5, 0, 0, len(pages), i, 0, 2], page)
+        time.sleep(0.1)
+        return True
+
 
 class Ble(_Device):
     VID, PID, USAGE_PAGE = 0x3554, 0xFA07, 0xFF02
@@ -626,6 +727,13 @@ class Ble(_Device):
     def set_keymap(self, layer, data):
         """Write a keymap layer (504 bytes, or 512 with the end marker). Write only over Bluetooth."""
         return self._send_frames(1, _keymap_data(data), flag=_check(layer, LAYERS, "layer"))
+
+    def get_macro_table(self):
+        raise AulaError("macro reads are not supported over Bluetooth; use the 2.4G dongle")
+
+    def set_macro_table(self, data):
+        """Write the macro table (encode_macros()) in 512-byte pages, the page number in the length byte's flag."""
+        return all(self._send_frames(3, page, flag=i) for i, page in enumerate(_macro_pages(data)))
 
     def _send_frames(self, cmd, data, first=0, flag=0):
         """Write in 14-byte chunks; the keyboard echoes each frame as ack (driver's send_batch).
@@ -741,6 +849,27 @@ class Dongle(Ble):
             return False
         time.sleep(0.3)
         return self.get_keymap(layer) == list(data[:504])
+
+    def get_macro_table(self, timeout=5):
+        """The macro table in whole 512-byte pages (0x43, not used by the driver: 37 frames per page)."""
+        data = []
+        while True:
+            got = self._frames([67, 1, 0, len(data) // 512 << 4], 67, 37, timeout)
+            while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
+                pass
+            if len(got) != 37:
+                return None
+            data += [b for i in range(37) for b in got[i]][:512]
+            end = max((o + n for o, n in _macro_entries(data)), default=0)
+            if end <= len(data) or len(data) >= 512 * MACRO_PAGES:
+                return data
+
+    def set_macro_table(self, data):
+        if not super().set_macro_table(data):
+            return False
+        time.sleep(0.3)
+        pages = _macro_pages(data)
+        return self.get_macro_table() == [b for p in pages for b in p]
 
 
 def connect():

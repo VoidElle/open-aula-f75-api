@@ -32,6 +32,7 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 - **Effect colors:** the own color of each effect that has one (`aula.COLOR_EFFECTS`), read and written in the 512-byte color table.
 - **Per-key RGB:** the color of each of the 80 keys in the custom effect (`277`), by key name (`aula.KEYS`), or one color for all.
 - **Keymap:** what each of the 80 keys sends on the default, Fn1 and Fn2 layers, by name: basic keys, combinations with modifiers (`LCTRL+C`), media keys, mouse buttons, Fn, macro slots and raw values. Remap one key or reset a layer to the factory keymap.
+- **Macros:** recorded sequences of key, modifier and mouse button presses with delays, written as one table and read back (over 2.4G), and assigned to keys with a playback mode: a number of times, while held, or until any key is pressed.
 - **Settings:** polling rate, low latency, Win key lock, sleep timer, and brightness, speed and built-in colors of each effect, with the values the official driver allows. `settings()` returns them all as a typed `Settings` object.
 - **Backup and restore:** the full 128-byte settings block, saved as JSON.
 
@@ -61,9 +62,11 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 - **Keymap reads need USB or the 2.4G dongle**, so `keymap()`, `get_keymap()` and `remap()` do not work over Bluetooth. `reset_layer()` and `set_keymap()` only write, so they do (not yet tested over Bluetooth).
 - **Keymap over USB is not verified.** The commands come from the driver, but they were only tested over the 2.4G dongle.
 - **Some key values are not decoded.** The Fn1 layer holds keyboard functions (types `7` and `8`, such as lighting and connection controls) that `key_name()` shows as hex, for example `0x08030200`. They can be read and written back as raw values.
-- **Macro keys only point to a macro slot.** Writing the macros themselves comes with the macros section, so a key set with `macro_key()` plays whatever the slot holds.
+- **`set_macros()` replaces every macro on the keyboard.** The table is written as a whole, like the driver does; macro k of the list plays from slot k. What a key does when it points to a slot past the end of the new list was not tested.
+- **Macro reads work over the 2.4G dongle only.** The read command (`43`) is not used by the driver; it was found by testing. Over USB no read command is known and `set_macros()` cannot verify its write; over Bluetooth long replies lose frames. Macro writes over USB and Bluetooth are implemented from the driver and not verified.
+- **Macro playback was not verified.** The writes, the read-back and the macro keys were checked, but no macro was played, so the playback modes and delays come from the driver only.
 - **The F75 knob has no entry in `aula.KEYS`.** It has no light; its keymap position is 344 (value `0x0700001D`), which `get_keymap()` and `set_keymap()` can change as raw bytes.
-- **Not implemented yet:** macros. See the [roadmap](ROADMAP.md).
+- **Not implemented yet:** factory reset, connection notifications and the battery charging status. See the [roadmap](ROADMAP.md).
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
 - **Brightness and speed use the driver's 1–4 scale.** The keyboard's own shortcuts store brightness values up to 9, which `settings()` reports as they are, but the setters accept only 1–4, like the official driver.
 
@@ -139,6 +142,9 @@ with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     kb.remap(2, "CAPS", "LCTRL+C")         # Caps sends Ctrl+C on the Fn2 layer
     print(kb.keymap(1)["F10"])             # MUTE
     kb.reset_layer(2)                      # back to the factory keymap
+    kb.set_macros([("copy", [("LCTRL", "down", 20), ("C", "down", 20), ("C", "up", 20), ("LCTRL", "up", 0)])])
+    kb.assign_macro(2, "CAPS", 0)          # Caps plays macro 0 once on the Fn2 layer
+    print(kb.macros())                     # [("copy", [("LCTRL", "down", 20), ...])], over 2.4G
 ```
 
 Every write raises `aula.AulaError` if the block cannot be read, is malformed, or does not read back as written.
@@ -169,7 +175,12 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 | `kb.reset_layer(layer)` | Writes the factory keymap of a layer (`DEFAULT_KEYMAP`). Works on every connection |
 | `kb.get_keymap(layer)`, `kb.set_keymap(layer, data)` | Raw layer: 504 bytes, 4 per key, big endian, the key with keymap position p at p − 8. `set_keymap` returns `True` if the read-back matches, and over Bluetooth it only writes. `get_keymap` raises `AulaError` over Bluetooth |
 | `key_name(value)`, `key_value(name)` | Convert a 4-byte key value to a name (`"LALT+TAB"`, `"MACRO 0 repeat 1"`, or hex when not decoded) and back |
-| `macro_key(slot, mode, count)` | Value of a key that plays a macro slot; `mode` from `MACRO_MODES` (`"repeat"`, `"button"`, `"circle"`, the driver's names), `count` 1–255 |
+| `macro_key(slot, mode, count)` | Value of a key that plays a macro slot; `mode` from `MACRO_MODES`, the driver's names: `"circle"` plays it `count` (1–255) times (the default, once), `"repeat"` while the key is held, `"button"` until any key is pressed |
+| `kb.set_macros(macros)` | Writes the whole macro table, replacing every macro: a list of `(name, events)`, item k in slot k; each event is `(key, "down" or "up", delay_ms)`, the delay being the pause after it (0–1048575 ms). Keys: names from `KEYCODES` (keys and modifiers) and the `MOUSE_*` buttons; at most 150 events per macro and 8192 bytes in all. `set_macros([])` clears the table. Verified by reading it back over 2.4G |
+| `kb.macros()` | The macro table as written by `set_macros()`. Over 2.4G only |
+| `kb.assign_macro(layer, key, slot, mode, count)` | Makes a key play a macro slot (see `macro_key()`). Writes the whole layer. Not over Bluetooth |
+| `encode_macros(macros)`, `decode_macros(data)` | Convert a macro list to the raw table and back, without a keyboard |
+| `kb.get_macro_table()`, `kb.set_macro_table(data)` | Raw macro table, in 512-byte pages. `get_macro_table` raises `AulaError` over USB and Bluetooth |
 | `kb.settings()` | The whole block as a `Settings` dataclass: `mac_mode`, `polling_rate`, `low_latency`, `light_effect`, `win_lock`, `sleep_timer` and `effects` (`{code: EffectSettings(brightness, speed, color_flag)}`). Not over Bluetooth |
 | `kb.set_settings(settings)` | Writes a changed `Settings` back. Only the changed fields are validated and written. Not over Bluetooth |
 | `kb.update(change)` | Reads the settings block, calls `change(data)` to edit it in place, writes it back and verifies it. Not over Bluetooth |
@@ -209,6 +220,7 @@ with aula.connect() as kb:
 | [`examples/effect_colors.py`](examples/effect_colors.py) | Prints the own color of each effect, or sets one: `effect_colors.py 1 255 0 0` |
 | [`examples/key_colors.py`](examples/key_colors.py) | Prints the color of every key in the custom effect, or sets one or all and shows it: `key_colors.py ESC 255 0 0`, `key_colors.py fill 0 0 255` |
 | [`examples/keymap.py`](examples/keymap.py) | Prints what every key sends on a layer, remaps a key or resets a layer: `keymap.py 1`, `keymap.py 2 CAPS LCTRL+C`, `keymap.py reset 2` |
+| [`examples/macros.py`](examples/macros.py) | Prints the macros, writes one that types a text, clears them or assigns one to a key: `macros.py`, `macros.py write hello`, `macros.py clear`, `macros.py assign 2 CAPS 0 circle 3` |
 | [`examples/set_light_effect.py`](examples/set_light_effect.py) | Lists the light effects, or sets one: `set_light_effect.py 3` |
 | [`examples/mac_mode.py`](examples/mac_mode.py) | Turns the macOS key layout on or off: `mac_mode.py on` |
 | [`examples/backup_restore.py`](examples/backup_restore.py) | Saves the settings block to JSON and writes it back, over any connection |
@@ -229,4 +241,4 @@ Run them from the repository root, for example `.venv/bin/python examples/info.p
 
 ## Protocol
 
-- [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block, color table, per-key color and keymap layouts, the key table, the light effect codes, and the Bluetooth frame-loss behavior.
+- [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block, color table, per-key color, keymap and macro table layouts, the key table, the light effect codes, and the Bluetooth frame-loss behavior.
