@@ -151,3 +151,7 @@ Contributions are welcome.
 - [docs/limitations.md](docs/limitations.md): what is slow, refused, untested or not decoded, with timings.
 - [docs/troubleshooting.md](docs/troubleshooting.md): error messages and fixes.
 - [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block, color table, per-key color, keymap and macro table layouts, the key table, the light effect codes, and the Bluetooth frame-loss behavior.
+
+## License
+
+[MIT](LICENSE)

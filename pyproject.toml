@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]  # 77: SPDX license expression (PEP 639)
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Read and change AULA F75 keyboard settings over USB, the 2.4G dongle or Bluetooth"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = ["hidapi>=0.14"]  # 0.14: hid_darwin_set_open_exclusive, used on macOS
 classifiers = ["Programming Language :: Python :: 3", "Typing :: Typed"]
 
