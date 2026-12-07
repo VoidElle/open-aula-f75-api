@@ -107,6 +107,8 @@ SETTERS = [
     (lambda kb: kb.set_win_lock(True), {15: 1}),
     (lambda kb: kb.set_sleep_timer(0), {24: 0}),
     (lambda kb: kb.set_effect_brightness(aula.Effect.RAINBOW, 2), {62: 2}),
+    (lambda kb: kb.set_effect_brightness(aula.Effect.RAINBOW, 9), {62: 9}),
+    (lambda kb: kb.set_effect_brightness(aula.Effect.RAINBOW, 0), {62: 0}),
     (lambda kb: kb.set_effect_speed(3, 1), {63: 0x17}),
     (lambda kb: kb.set_effect_multicolor(3, False), {63: 0x30}),
     (lambda kb: kb.set_light_effect(aula.Effect.CUSTOM), {9: 1, 10: 0x15}),
@@ -126,7 +128,7 @@ def test_setter_bytes(make, setter, expected):
 
 @pytest.mark.parametrize("setter", [
     lambda kb: kb.set_polling_rate(125), lambda kb: kb.set_sleep_timer(45), lambda kb: kb.set_light_effect(6),
-    lambda kb: kb.set_effect_brightness(1, 5), lambda kb: kb.set_effect_speed(0, 1),
+    lambda kb: kb.set_effect_brightness(1, 10), lambda kb: kb.set_effect_speed(0, 1),
 ])
 def test_setters_refuse_invalid_values(setter):
     kb = dongle()

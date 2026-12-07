@@ -23,7 +23,7 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
   | Low latency | 3 | `3` on, `1` off | `set_low_latency(on)` |
   | Win key lock | 15 | `1` locked | `set_win_lock(on)` |
   | Sleep timer | 24 | `1` 30 s, `2` 1 min, `3` 90 s, `4` 2 min, `6` 3 min, `10` 5 min, `20` 10 min, `30` 15 min, `40` 20 min, `60` 30 min, `120` 60 min, `0` never | `set_sleep_timer(seconds)` |
-  | Effect brightness | 58 + 2k | 1–4 per effect | `set_effect_brightness(effect, level)` |
+  | Effect brightness | 58 + 2k | 0–9 per effect (driver: 1–4; 0–9 seen with the keyboard's Fn shortcuts, verified over USB) | `set_effect_brightness(effect, level)` |
   | Effect speed | 59 + 2k | 1–4 per effect (high nibble), color flag (low nibble: `7` built-in colors, `0` own color) | `set_effect_speed(effect, level)`, `set_effect_multicolor(effect, on)` |
   | Typed model | — | `Settings` dataclass, parsed from and written back to the block | `settings()`, `set_settings(s)` |
 

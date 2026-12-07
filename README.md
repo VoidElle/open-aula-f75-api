@@ -67,7 +67,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 - **`factory_reset()` was never run.** The bytes come from the driver and were checked against a fake device only; the driver only uses mode `0` and does not say what the reset clears. Expect to lose the whole configuration, and take a backup first.
 - **The online/offline notification was not observed.** It comes from the driver; on the dongle only a battery notification was seen (after the first request of a session). Notifications that arrive during another read are queued, not lost. USB has none.
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
-- **Brightness and speed use the driver's 1–4 scale.** The keyboard's own shortcuts store brightness values up to 9, which `settings()` reports as they are, but the setters accept only 1–4, like the official driver.
+- **Speed uses the driver's 1–4 scale.** Brightness goes from 0 to 9, the range the keyboard's own Fn shortcuts step through (verified over USB: 0 at the minimum, 9 at the maximum); the official driver offers only 1–4. The meaning of the other color flags the shortcuts store (`4`, `6`) is not known.
 
 ## Installation
 
@@ -137,7 +137,7 @@ with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     kb.set_light_effect(aula.Effect.RAINBOW)  # or its code, 3: see aula.EFFECTS
     kb.set_mac_mode(True)
     kb.set_sleep_timer(600)         # seconds, see aula.SLEEP_TIMES
-    kb.set_effect_brightness(3, 4)  # rainbow at the driver's maximum (4)
+    kb.set_effect_brightness(3, 9)  # rainbow at full brightness (0-9)
     kb.set_effect_color(1, (0, 128, 255))  # "always on" in light blue...
     kb.set_effect_multicolor(1, False)     # ...instead of its built-in colors
     kb.set_light_effect(277)               # show the custom effect (before the per-key writes: see Limitations)
@@ -168,7 +168,7 @@ Members of the `open_aula_f75_api` package, imported as `aula` in these examples
 | `kb.set_low_latency(on)` | Turns low latency mode on or off |
 | `kb.set_win_lock(on)` | Locks or unlocks the Win key |
 | `kb.set_sleep_timer(seconds)` | Idle time before the keyboard sleeps, from `SLEEP_TIMES` (30 s to 60 min, `0` = never) |
-| `kb.set_effect_brightness(effect, level)`, `kb.set_effect_speed(effect, level)` | Brightness or speed of one effect, 1–4 (`LEVELS`). Each effect keeps its own values |
+| `kb.set_effect_brightness(effect, level)`, `kb.set_effect_speed(effect, level)` | Brightness (0–9, `BRIGHTNESS_LEVELS`) or speed (1–4, `LEVELS`) of one effect. Each effect keeps its own values |
 | `kb.set_effect_multicolor(effect, on)` | Built-in colors (`True`) or the effect's own single color (`False`) |
 | `kb.get_effect_color(effect)`, `kb.set_effect_color(effect, rgb)` | Own color of an effect from `COLOR_EFFECTS`, as `(r, g, b)` with 0–255 values. It shows when `set_effect_multicolor(effect, False)` |
 | `kb.get_color_table()`, `kb.set_color_table(data)` | Whole color table: 512 bytes over USB, the first 490 over the dongle (`set_color_table` takes both). `get_color_table` returns `None` if it could not be read; `set_color_table` returns `True` if the read-back matches |
@@ -207,7 +207,7 @@ Members of the `open_aula_f75_api` package, imported as `aula` in these examples
 | `LAYERS`, `DEFAULT_KEYMAP` | `(0, 1, 2)`; the factory keymap of each layer, as `{keymap position: value}`, captured from one ANSI F75 |
 | `COLOR_TABLE_TAIL`, `KEYMAP_TAIL` | Bytes the driver writes after what wireless reads return: color table bytes 490–511, keymap bytes 504–511 |
 | `COLOR_EFFECTS` | Effects with their own color: 1, 2, 4, 5, 7, 8, 10, 11, 12, 13 |
-| `POLLING_RATES`, `SLEEP_TIMES`, `LEVELS` | Values the setters accept, as in the official driver |
+| `POLLING_RATES`, `SLEEP_TIMES`, `LEVELS`, `BRIGHTNESS_LEVELS` | Values the setters accept: as in the official driver, except brightness, which takes the keyboard's 0–9 |
 | `Settings.from_block(data)`, `settings.apply(data)` | Parse a block returned by `get_basic()`, and write a `Settings` into one |
 | `EffectSettings` | One effect's `brightness`, `speed` and `color_flag`, as in `Settings.effects` |
 | `valid(data)` | Checks a settings block: a list or tuple of 128 ints 0–255 ending with `5A A5` |
@@ -233,7 +233,7 @@ with aula.connect() as kb:
 | Example | What it does |
 |---|---|
 | [`examples/info.py`](examples/info.py) | Prints connection, battery level and status, macOS mode, polling rate, low latency and current light effect |
-| [`examples/settings.py`](examples/settings.py) | Prints every setting, or changes one: `settings.py sleep 600`, `settings.py brightness 1 4` |
+| [`examples/settings.py`](examples/settings.py) | Prints every setting, or changes one: `settings.py sleep 600`, `settings.py brightness 1 9` |
 | [`examples/effect_colors.py`](examples/effect_colors.py) | Prints the own color of each effect, or sets one: `effect_colors.py 1 255 0 0` |
 | [`examples/key_colors.py`](examples/key_colors.py) | Prints the color of every key in the custom effect, or sets one or all and shows it: `key_colors.py ESC 255 0 0`, `key_colors.py fill 0 0 255` |
 | [`examples/keymap.py`](examples/keymap.py) | Prints what every key sends on a layer, remaps a key or resets a layer: `keymap.py 1`, `keymap.py 2 CAPS LCTRL+C`, `keymap.py reset 2` |

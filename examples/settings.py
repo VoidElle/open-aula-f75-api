@@ -5,7 +5,7 @@ Usage: python settings.py                       print every setting
        python settings.py low_latency on|off
        python settings.py win_lock on|off
        python settings.py sleep 300             seconds before sleep, see aula.SLEEP_TIMES (0 = never)
-       python settings.py brightness 1 4        effect code, level 1-4
+       python settings.py brightness 1 9        effect code, level 0-9
        python settings.py speed 1 4             effect code, level 1-4
        python settings.py multicolor 1 on|off   built-in colors or the effect's own color
 Over Bluetooth each change reads, writes and reads back the whole settings block, so it can take minutes.

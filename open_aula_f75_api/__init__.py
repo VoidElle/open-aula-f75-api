@@ -99,7 +99,9 @@ Macro = tuple[str, list[MacroEvent]]  # (name, events)
 POLLING_RATES = {250: 1, 500: 2, 1000: 3}  # Hz -> settings byte 1
 # seconds (0 = never) -> settings byte 24, the driver's list
 SLEEP_TIMES = {30: 1, 60: 2, 90: 3, 120: 4, 180: 6, 300: 10, 600: 20, 900: 30, 1200: 40, 1800: 60, 3600: 120, 0: 0}
-LEVELS = (1, 2, 3, 4)  # effect brightness and speed in the official driver
+LEVELS = (1, 2, 3, 4)  # effect speed in the official driver
+# Effect brightness: the driver offers 1-4, the keyboard's own Fn shortcuts step through 0 (minimum) to 9 (maximum).
+BRIGHTNESS_LEVELS = tuple(range(10))
 COLOR_EFFECTS = (1, 2, 4, 5, 7, 8, 10, 11, 12, 13)  # effects with their own color in the driver
 # Bytes 490-511 of the color table, which wireless reads do not return: the driver always writes these.
 COLOR_TABLE_TAIL = [0] * 16 + [0x5A, 0xA5, 0, 0, 0, 0]
@@ -345,7 +347,7 @@ def _color_offset(code):
 
 @dataclass
 class EffectSettings:
-    brightness: int  # 1-4 in the driver (the keyboard's own shortcuts can store up to 9)
+    brightness: int  # 0-9 (BRIGHTNESS_LEVELS); the driver offers only 1-4
     speed: int  # 1-4, high nibble of the speed byte
     color_flag: int  # low nibble of the speed byte: 7 = built-in colors, 0 = the effect's own color
 
@@ -392,7 +394,7 @@ class Settings:
         for code, e in self.effects.items():
             o, was = _effect_offset(code), old.effects[code]
             if e.brightness != was.brightness:
-                d[o] = _check(e.brightness, LEVELS, "brightness")
+                d[o] = _check(e.brightness, BRIGHTNESS_LEVELS, "brightness")
             if e.speed != was.speed:
                 d[o + 1] = _check(e.speed, LEVELS, "speed") << 4 | d[o + 1] & 0x0F
             if e.color_flag != was.color_flag:
@@ -505,7 +507,7 @@ class _Device:
 
     def set_effect_brightness(self, effect: int, level: int) -> None:
         o = _effect_offset(effect)
-        _check(level, LEVELS, "brightness")
+        _check(level, BRIGHTNESS_LEVELS, "brightness")
         self.update(lambda d: d.__setitem__(o, level))
 
     def set_effect_speed(self, effect: int, level: int) -> None:

@@ -130,9 +130,9 @@ The driver's `reset_factory(mode)` sends `06 01 00 <mode>` over wireless and wai
 
 The driver fills the other bytes with constants. This library never builds a block from scratch: it reads the current one, changes the fields it needs and writes it back.
 
-The driver offers brightness and speed 1–4 on the F75. The speed byte packs the speed in the high nibble and a color flag in the low nibble (for example `0x37`, speed 3, flag 7). The driver writes flag `7` when the effect uses its built-in colors and `0` when it uses its own color from the color table.
+The driver offers brightness and speed 1–4 on the F75. The keyboard's own Fn shortcuts step the brightness from 0 (minimum) to 9 (maximum), verified over USB on effect 1; the library accepts 0–9. The speed byte packs the speed in the high nibble and a color flag in the low nibble (for example `0x37`, speed 3, flag 7). The driver writes flag `7` when the effect uses its built-in colors and `0` when it uses its own color from the color table.
 
-The keyboard's own shortcuts store other values: on the test keyboard, the brightness bytes held 7–9 and some flags were `4` or `6`. Their exact meaning is not known yet (probably finer brightness steps and preset colors chosen on the keyboard).
+The keyboard's own shortcuts store other values: on the test keyboard the brightness bytes held 7–9 (finer steps of the 0–9 scale) and some flags were `4` or `6`. The meaning of those flags is not known yet (probably preset colors chosen on the keyboard).
 
 ## Color table
 
