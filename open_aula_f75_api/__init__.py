@@ -898,7 +898,8 @@ class Ble(_Device):
 
     def _check_marker(self):
         """After a one-frame write: if frame 9 arrives, the stored block must still end with 0x5A 0xA5."""
-        got = self._frames([68, 1, 0, 16], 68, 10, 3, [9])
+        # Over Bluetooth frame 9 came within 3 s in 13 of 14 one-frame writes, so wait longer before giving up.
+        got = self._frames([68, 1, 0, 16], 68, 10, 10, [9])
         while self._read(50):
             pass
         if 9 in got and got[9][:2] != [0x5A, 0xA5]:

@@ -69,7 +69,7 @@ The keyboard also sends unsolicited frames with `cmd = 0x0A`, see [Notifications
 
 ### Frame loss on long replies
 
-The keyboard sends the reply frames back to back, about 15 ms apart, which is faster than it can push them over BLE. Most frames are lost, and the losses are not random: frames 1–3 and 6 of the settings block arrive in roughly one request out of thirty. Asking for a single frame by index does not work, since the request fields are ignored. The only way to read the whole block is to repeat the request and merge the frames, which takes from under a minute to more than two minutes. Writes are not affected, because each frame is acknowledged on its own. The 2.4G dongle uses the same framing without this loss: a full read of the settings block takes about 50 ms.
+The keyboard sends the reply frames back to back, about 15 ms apart, which is faster than it can push them over BLE. Most frames are lost, and the losses are not random: frames 1–3 and 6 of the settings block arrive in roughly one request out of thirty. Asking for a single frame by index does not work, since the request fields are ignored. The only way to read the whole block is to repeat the request and merge the frames, which takes from under a minute to more than two minutes. The other long replies behave the same over Bluetooth: on the test keyboard, merging repeated requests read the color table, per-key colors, each keymap layer and the macro table in 22 s to 5 min each, identical to the 2.4G reads. Writes are not affected, because each frame is acknowledged on its own. The 2.4G dongle uses the same framing without this loss: a full read of the settings block takes about 50 ms.
 
 ### Partial settings writes
 
@@ -85,13 +85,15 @@ The per-key tests below explain this: a one-frame write patches a buffer that st
 
 The rule for one-frame writes: they are safe only while the keyboard's last write transfer was a settings write. Any other write leaves its data in the buffer (color table, per-key colors, keymap, macros), in this session or an earlier one, also from the official driver. Reads do not refresh the buffer. Over Bluetooth the library refuses a one-frame write after a non-settings write of the same session (and after a write that failed midway), and after each one-frame write it checks, when frame 9 arrives, that the stored block still ends with `5A A5`. A write left by an earlier session cannot be detected before the one-frame write stores it; a full settings write (`restore()` with a block saved over USB or 2.4G) makes one-frame writes safe again.
 
+Verified over Bluetooth on the keyboard: one-frame writes of frames 0, 1 and 4 (20 of frame 4 in a row) stored exactly the frame sent, and full reads before and after found the rest of the block unchanged. Frame 9 of the follow-up read arrived within 3 s after 13 of 14 one-frame writes, so the end-marker check now waits up to 10 s.
+
 The library uses one-frame writes only over Bluetooth, where a full read is not practical: it reads only the frame that holds a field, changes the field and writes that frame back. Frames 1–3 and 6 still arrive rarely, so fields there (Win lock, sleep timer, the brightness and speed of effects 15–17) can take a minute to read. Over 2.4G it reads and writes the whole block.
 
 A write sent while the keyboard is still sending the frames of a read reply is ignored (no echo). After a read that stops early, read until no more reply frames arrive before writing (without this, the first write on the dongle took about 1.5 s, the time of one retry).
 
 ## Battery
 
-The battery reply carries two bytes: the level in % and a status byte (wireless: data bytes 0 and 1 of the `4A` reply; USB: bytes 7 and 8). The driver stores the status as `battery_status` but never decodes or shows it for this keyboard (for other mice it reads bit 7 of the level as "charging", which does not apply here: the level byte was `0x64`). The test keyboard reported `64 01`, level 100 and status `1`, over the 2.4G dongle, with no USB data connection to the computer. Over USB, with the cable connected, the same keyboard reported level `0` and status `0x10` (`00 10`). The meaning of the values (probably charging or full) is not known.
+The battery reply carries two bytes: the level in % and a status byte (wireless: data bytes 0 and 1 of the `4A` reply; USB: bytes 7 and 8). The driver stores the status as `battery_status` but never decodes or shows it for this keyboard (for other mice it reads bit 7 of the level as "charging", which does not apply here: the level byte was `0x64`). The test keyboard reported `64 01`, level 100 and status `1`, over the 2.4G dongle, with no USB data connection to the computer. Over USB, with the cable connected, the same keyboard reported level `0` and status `0x10` (`00 10`). Over Bluetooth it reported level 100 with status `0x10`, and `0x11` later in the same day. The meaning of the values (probably charging or full) is not known.
 
 ## Notifications
 
@@ -102,7 +104,7 @@ The wireless keyboard and the dongle send unsolicited frames with `cmd = 0x0A`, 
 | `0A .. .. .. 02 ss` | keyboard online (`ss = 01`) or offline (any other value) on the dongle. The only type the driver handles: it emits "online changed" and, when online, identifies the keyboard again |
 | `0A 01 00 04 05 ll ss 00` | battery level `ll` (%) and status `ss`, as in the battery reply. Not handled by the driver; seen on the dongle after the first request of a session (`0A 01 00 04 05 64 01 00`) |
 
-Over 5 minutes of listening on the dongle, with the keyboard on and in use, no other notification came; the online/offline frame was not observed, since the keyboard could not be turned off during the test. Every reply reader of the library filters frames by `cmd`, so notifications arriving during a read are skipped there and queued for `notification()`. USB has no notifications.
+Over 5 minutes of listening on the dongle, with the keyboard on and in use, no other notification came; the online/offline frame was not observed, since the keyboard could not be turned off during the test. Every reply reader of the library filters frames by `cmd`, so notifications arriving during a read are skipped there and queued for `notification()`. Over Bluetooth, nothing arrived in 15 s of listening. USB has no notifications.
 
 ## Factory reset
 
