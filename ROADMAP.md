@@ -73,11 +73,15 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
   Findings: the driver never reads macros, but `43` (the read counterpart of `03`, like `41`/`01` for the keymap) returns the stored table page by page, also after other writes, so it is not the last write buffer. The test keyboard had an empty (zeroed) table. Each event is `[kind | up flag | delay bits 16–19, delay bits 8–15, delay bits 0–7, code]`, the delay being the pause after the event in ms; kinds are key (HID usage), modifier (`E0`–`E7`) and mouse button (bit mask). The driver's mode names are misleading: "circle" is "loop times", "repeat" loops until the key is released and "button" until any key is pressed; `macro_key()` now defaults to circle once, like the driver. The driver allows 150 events per macro; wireless writes allow 16 pages (8192 bytes). It writes the whole table after every keymap write when it has macros; the library pads every page to 512 bytes and writes the whole table. Macro writes leave the settings block, color table, per-key colors and keymap layers intact. Not verified: playback (no macro was played: modes and delays come from the driver), the USB write (no USB read is known, so it cannot be checked) and Bluetooth.
 
-## 4. Device
+- [x] Device: factory reset, notifications, battery status (notifications and battery status verified over 2.4G; factory reset never run):
 
-- [ ] Factory reset (cmd `06`, with its reset modes), behind an explicit confirmation argument
-- [ ] Connection notifications (wireless cmd `0A`): keyboard online/offline on the 2.4G dongle
-- [ ] Battery charging status (second byte of the battery reply)
+  | Feature | Command | Method | BLE |
+  |---|---|---|---|
+  | Factory reset, behind `confirm=True` | wireless `06 01 00 <mode>` (answer: one cmd `06` frame); USB `11 <mode> 00 01 00 01 00`, no answer read | `factory_reset(mode=0, confirm=False)` | Same as 2.4G (untested) |
+  | Notifications (unsolicited cmd `0A`) | type in data byte 0: `02` keyboard online (`01`) or offline on the dongle; `05` battery level, status | `notification(timeout)` | Same frames expected (untested) |
+  | Battery level and status | wireless `4A 00 00 00` → level, status; USB `87 00 00 01 00 02 00` → bytes 7, 8 | `battery_status()`, `info()["battery_status"]` | Read |
+
+  Findings: the driver's `reset_factory(mode)` defaults to mode `0` and its only caller (the generic Device page) passes nothing, so `0` is the only mode it uses; no other value appears in the driver, and it says nothing about what is reset beyond "restore the device to the factory settings". The F75's own settings page does not use it: its "restore" rewrites the default keymap layer, the colors, the macros and the sleep timer from the computer. Over USB the driver sends `11 <mode> 00 01 00 01 00` and reads no answer (cmd `11`, not `06`). Never executed on the keyboard, in any mode: tested only against a fake HID device in `tests/test_device.py` (refusal without `confirm=True`, exact bytes). The driver handles one notification type, `0A .. .. .. 02 <state>` (data byte 1 = `01` online, else offline), and re-identifies the keyboard when it comes online; it ignores the others. On the dongle a type `05` notification, `0A 01 00 04 05 64 01 00`, arrived once after the first request of a session, carrying the same level and status as the battery reply; nothing else came in 5 minutes of listening (the keyboard was not turned off, so the online/offline frames were not seen). Every reply reader filters frames by cmd, so `0A` frames never confused them; the reads now queue them for `notification()`. The battery status is stored but never decoded or shown by the driver for this keyboard; the test keyboard reported status `1` at 100 % over 2.4G (USB cable not connected to the computer), so the values are left undecoded (charging or full is likely, not verified).
 
 ## 5. Package and quality
 

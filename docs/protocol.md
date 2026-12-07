@@ -21,7 +21,7 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Command | Header | Answer at offset 7 |
 |---|---|---|
 | Read UUID | `82 01 00 01 00 06 00` | 6 bytes, big endian |
-| Read battery | `87 00 00 01 00 02 00` | level (%), status |
+| Read battery | `87 00 00 01 00 02 00` | level (%), status (see [Battery](#battery)) |
 | Read settings | `84 00 00 01 00 80` | 128-byte settings block |
 | Write settings | `04 00 00 01 00 80` + block at offset 7 | — |
 | Read effect colors | `8A 00 00 01 00 80 02` | 512-byte color table (not verified, see below) |
@@ -31,6 +31,7 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes (not verified) |
 | Write keymap | `03 <layer> 00 01 00 F8 01` + 512 bytes at offset 7 | — |
 | Write macro table | `05 00 00 <pages> <page> <length, 16-bit LE>` + page at offset 7, one report per 512-byte page | — (not verified) |
+| Factory reset | `11 <mode> 00 01 00 01 00` | none: the driver reads no answer (see [Factory reset](#factory-reset)) |
 
 The driver waits 100 ms after a write. A full read or write takes about 20 ms.
 
@@ -62,9 +63,9 @@ checksum = (0x13 + sum(bytes[0:18])) % 256
 | Write keymap | cmd `01`, 512 bytes (37 frames), layer in the high nibble of every frame's `len` byte | echo per frame |
 | Read macro table | `43 01 00 (page<<4)` (not used by the driver) | 37 (the 512 bytes of the page, then 6 bytes that are ignored) |
 | Write macro table | cmd `03`, one transfer per 512-byte page (37 frames), page number in the high nibble of every frame's `len` byte | echo per frame |
-| Factory reset | `06 01 00 <mode>` | — (not used by this tool) |
+| Factory reset | `06 01 00 <mode>` | 1 (see [Factory reset](#factory-reset)) |
 
-The keyboard also sends unsolicited frames with `cmd = 0x0A`, which are status notifications such as connection changes.
+The keyboard also sends unsolicited frames with `cmd = 0x0A`, see [Notifications](#notifications).
 
 ### Frame loss on long replies
 
@@ -85,6 +86,25 @@ The per-key tests below explain this: a one-frame write patches a buffer that st
 The library uses one-frame writes only over Bluetooth, where a full read is not practical: it reads only the frame that holds a field, changes the field and writes that frame back. Frames 1–3 and 6 still arrive rarely, so fields there (Win lock, sleep timer, the brightness and speed of effects 14–20) can take a minute to read. Over 2.4G it reads and writes the whole block.
 
 A write sent while the keyboard is still sending the frames of a read reply is ignored (no echo). After a read that stops early, read until no more reply frames arrive before writing (without this, the first write on the dongle took about 1.5 s, the time of one retry).
+
+## Battery
+
+The battery reply carries two bytes: the level in % and a status byte (wireless: data bytes 0 and 1 of the `4A` reply; USB: bytes 7 and 8). The driver stores the status as `battery_status` but never decodes or shows it for this keyboard (for other mice it reads bit 7 of the level as "charging", which does not apply here: the level byte was `0x64`). The test keyboard reported `64 01`, level 100 and status `1`, over the 2.4G dongle, with no USB data connection to the computer. The meaning of the values (probably charging or full) is not known.
+
+## Notifications
+
+The wireless keyboard and the dongle send unsolicited frames with `cmd = 0x0A`, in the usual 19-byte framing. The first data byte is the type:
+
+| Frame | Meaning |
+|---|---|
+| `0A .. .. .. 02 ss` | keyboard online (`ss = 01`) or offline (any other value) on the dongle. The only type the driver handles: it emits "online changed" and, when online, identifies the keyboard again |
+| `0A 01 00 04 05 ll ss 00` | battery level `ll` (%) and status `ss`, as in the battery reply. Not handled by the driver; seen on the dongle after the first request of a session (`0A 01 00 04 05 64 01 00`) |
+
+Over 5 minutes of listening on the dongle, with the keyboard on and in use, no other notification came; the online/offline frame was not observed, since the keyboard could not be turned off during the test. Every reply reader of the library filters frames by `cmd`, so notifications arriving during a read are skipped there and queued for `notification()`. USB has no notifications.
+
+## Factory reset
+
+The driver's `reset_factory(mode)` sends `06 01 00 <mode>` over wireless and waits for a one-frame `06` answer; over USB it sends the feature report `11 <mode> 00 01 00 01 00` and reads nothing. Its only caller, the generic Device page ("Restore the device to the factory settings"), passes no argument, so the mode is always the default `0`; no other mode appears in the driver, and it does not say what the reset clears. The F75's own settings page does not use this command: its "restore" writes the driver's default keymap layer, colors and macros and a sleep timer from the computer. `factory_reset()` sends the driver's bytes only with `confirm=True`. It was never run on the test keyboard, in any mode: its bytes were checked against a fake HID device only.
 
 ## Settings block
 
@@ -159,7 +179,7 @@ Key values (byte 0 is the type):
 
 The default layer of the test keyboard is the 80 keys of the key table with their usual usages, plus the hidden ISO keys (`32` at 308, `64` at 312) and the knob (`07 00 00 1D` at 344). Fn1 holds media keys on F1–F12, Win+E on F4, PrtSc, ScrLk and Pause on U, I and O, Insert on Del, Home on End and keyboard functions. Fn2 is empty, and no key of the other layers switches to it.
 
-The driver has no reset command for the keymap (the only reset is the factory reset, `06` wireless, `11` over USB). Its reset writes its own default table for the layer. For Fn1 that table differs from the keyboard's (no PrtSc, ScrLk, Pause, Insert or Home, and functions on keys that have none on the keyboard), and its default layer has the two wrong key positions above. `reset_layer()` writes the keymap read from the test keyboard instead (`aula.DEFAULT_KEYMAP`).
+The driver has no reset command for the keymap (the only reset is the [factory reset](#factory-reset), `06` wireless, `11` over USB). Its reset writes its own default table for the layer. For Fn1 that table differs from the keyboard's (no PrtSc, ScrLk, Pause, Insert or Home, and functions on keys that have none on the keyboard), and its default layer has the two wrong key positions above. `reset_layer()` writes the keymap read from the test keyboard instead (`aula.DEFAULT_KEYMAP`).
 
 Keymap writes leave the settings block, color table and per-key colors untouched, and full settings writes after a keymap write work (verified over the 2.4G dongle). A write to one layer leaves the other two unchanged. A layer write over the dongle takes about 1 s (37 acknowledged frames).
 

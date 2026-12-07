@@ -26,7 +26,9 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 
 ## What works
 
-- **Info:** connection type, battery level, macOS mode, polling rate, low latency, current light effect.
+- **Info:** connection type, battery level and status byte, macOS mode, polling rate, low latency, current light effect.
+- **Notifications:** the unsolicited frames the 2.4G dongle and Bluetooth send (keyboard online or offline, battery), read one at a time with a timeout.
+- **Factory reset:** the driver's reset command, refused unless called with `confirm=True` (never tested on a keyboard).
 - **Light effect:** the 14 effects the official driver offers, plus off and custom (`aula.EFFECTS`).
 - **macOS mode:** the macOS key layout, on or off.
 - **Effect colors:** the own color of each effect that has one (`aula.COLOR_EFFECTS`), read and written in the 512-byte color table.
@@ -66,7 +68,9 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 - **Macro reads work over the 2.4G dongle only.** The read command (`43`) is not used by the driver; it was found by testing. Over USB no read command is known and `set_macros()` cannot verify its write; over Bluetooth long replies lose frames. Macro writes over USB and Bluetooth are implemented from the driver and not verified.
 - **Macro playback was not verified.** The writes, the read-back and the macro keys were checked, but no macro was played, so the playback modes and delays come from the driver only.
 - **The F75 knob has no entry in `aula.KEYS`.** It has no light; its keymap position is 344 (value `0x0700001D`), which `get_keymap()` and `set_keymap()` can change as raw bytes.
-- **Not implemented yet:** factory reset, connection notifications and the battery charging status. See the [roadmap](ROADMAP.md).
+- **The battery status byte is not decoded.** The driver stores it but never shows it; the test keyboard reported `1` at 100 % over 2.4G. Probably charging or full, not verified.
+- **`factory_reset()` was never run.** The bytes come from the driver and were checked against a fake device only; the driver only uses mode `0` and does not say what the reset clears. Expect to lose the whole configuration, and take a backup first.
+- **The online/offline notification was not observed.** It comes from the driver; on the dongle only a battery notification was seen (after the first request of a session). Notifications that arrive during another read are queued, not lost. USB has none.
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
 - **Brightness and speed use the driver's 1–4 scale.** The keyboard's own shortcuts store brightness values up to 9, which `settings()` reports as they are, but the setters accept only 1–4, like the official driver.
 
@@ -108,13 +112,14 @@ sudo udevadm control --reload-rules
 ```
 
 ```
-connection    USB
-battery       100
-mac_mode      False
-polling_rate  1000
-low_latency   False
-light_effect  1
-effect name   always on
+connection     USB
+battery        100
+battery_status 1
+mac_mode       False
+polling_rate   1000
+low_latency    False
+light_effect   1
+effect name    always on
 ```
 
 ### 5. Take a backup
@@ -129,7 +134,7 @@ effect name   always on
 import aula
 
 with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
-    print(kb.info())                # {'connection': 'USB', 'battery': 100, 'mac_mode': False, ...}
+    print(kb.info())                # {'connection': 'USB', 'battery': 100, 'battery_status': 1, ...}
     kb.set_light_effect(3)          # rainbow, see aula.EFFECTS
     kb.set_mac_mode(True)
     kb.set_sleep_timer(600)         # seconds, see aula.SLEEP_TIMES
@@ -155,7 +160,7 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 |---|---|
 | `connect()` | Opens the keyboard over USB, the 2.4G dongle or Bluetooth, in this order. Raises `AulaError` if none is found. Use it as a context manager, or call `close()` |
 | `kb.name` | `"USB"`, `"2.4G"` or `"Bluetooth"` |
-| `kb.info()` | Connection, battery, macOS mode, polling rate in Hz, low latency and light effect. Fast on every connection |
+| `kb.info()` | Connection, battery, battery status, macOS mode, polling rate in Hz, low latency and light effect. Fast on every connection |
 | `kb.set_light_effect(code)` | Sets a light effect from `EFFECTS`. Raises `ValueError` for codes the F75 does not support |
 | `kb.set_mac_mode(on)` | Turns the macOS key layout on or off |
 | `kb.set_polling_rate(hz)` | 250, 500 or 1000 Hz (`POLLING_RATES`) |
@@ -189,6 +194,9 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 | `kb.restore(data)` | Writes back a block returned by `get_basic()`, also one saved over another connection |
 | `kb.set_basic(data)` | Low-level write; returns `True` if the read-back matches |
 | `kb.battery()`, `kb.head()` | Battery level in %, first 14 bytes of the settings block |
+| `kb.battery_status()` | `(level, status)`: battery level in % and the raw status byte (not decoded; `1` seen at 100 %). `(None, None)` if a wireless keyboard does not answer |
+| `kb.notification(timeout=1.0)` | Next unsolicited notification over 2.4G or Bluetooth: `{"type": "online", "online": bool}`, `{"type": "battery", "level": 100, "status": 1}` or `{"type": n, "data": [...]}`; `None` after `timeout` seconds. Raises `AulaError` over USB |
+| `kb.factory_reset(mode=0, confirm=False)` | **Factory reset.** Raises `AulaError` unless `confirm=True`. `mode` is the driver's argument (it only uses `0`). Never tested on a keyboard; returns `True` when the keyboard answers (USB: always) |
 | `EFFECTS` | Light effect codes supported by the F75, with names |
 | `KEYS` | The 80 keys of the F75, row by row: `{name: (keymap position, light position)}` |
 | `KEYCODES`, `MODIFIERS` | Key names for `remap()` and their 4-byte values; modifier bits for combinations |
@@ -215,7 +223,7 @@ with aula.connect() as kb:
 
 | Example | What it does |
 |---|---|
-| [`examples/info.py`](examples/info.py) | Prints connection, battery, macOS mode, polling rate, low latency and current light effect |
+| [`examples/info.py`](examples/info.py) | Prints connection, battery level and status, macOS mode, polling rate, low latency and current light effect |
 | [`examples/settings.py`](examples/settings.py) | Prints every setting, or changes one: `settings.py sleep 600`, `settings.py brightness 1 4` |
 | [`examples/effect_colors.py`](examples/effect_colors.py) | Prints the own color of each effect, or sets one: `effect_colors.py 1 255 0 0` |
 | [`examples/key_colors.py`](examples/key_colors.py) | Prints the color of every key in the custom effect, or sets one or all and shows it: `key_colors.py ESC 255 0 0`, `key_colors.py fill 0 0 255` |
@@ -223,6 +231,7 @@ with aula.connect() as kb:
 | [`examples/macros.py`](examples/macros.py) | Prints the macros, writes one that types a text, clears them or assigns one to a key: `macros.py`, `macros.py write hello`, `macros.py clear`, `macros.py assign 2 CAPS 0 circle 3` |
 | [`examples/set_light_effect.py`](examples/set_light_effect.py) | Lists the light effects, or sets one: `set_light_effect.py 3` |
 | [`examples/mac_mode.py`](examples/mac_mode.py) | Turns the macOS key layout on or off: `mac_mode.py on` |
+| [`examples/device.py`](examples/device.py) | Prints the battery level and status, or listens for notifications: `device.py`, `device.py listen 60`. Its factory reset needs an explicit flag |
 | [`examples/backup_restore.py`](examples/backup_restore.py) | Saves the settings block to JSON and writes it back, over any connection |
 | [`examples/cycle_effects.py`](examples/cycle_effects.py) | Shows every light effect for a few seconds, then restores the original settings |
 

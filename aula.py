@@ -9,6 +9,8 @@ BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, 
      of a (k+1)-frame transfer: it updates only bytes 14k..14k+13, so over BLE single fields are changed by
      reading and writing just the frames that hold them. This works only while the last transfer the keyboard
      received was a settings write: after a color table or per-key write it stores a stale settings block instead.
+     The keyboard and dongle also send unsolicited 0x0A frames (data byte 0 = type: 2 online/offline, 5 battery);
+     reads queue them for notification().
 
 Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=low_latency(3/1)
 [9:11]=light_mode [14]=connection (0 USB, 1 2.4G, 2 BLE) [15]=win_lock [24]=sleep_level [58+2k]=bright,speed of light mode k+1 (34 modes),
@@ -362,7 +364,8 @@ def valid(data):
 
 
 class _Device:
-    """Shared high-level API. Subclasses provide battery(), head(), get_basic() and set_basic()."""
+    """Shared high-level API. Subclasses provide battery_status(), head(), get_basic(), set_basic() and
+    _factory_reset()."""
 
     def close(self):
         self.h.close()
@@ -378,14 +381,32 @@ class _Device:
         h = self.head()
         if h is None:
             raise AulaError("could not read settings")
+        level, status = self.battery_status()
         return {
             "connection": self.name,
-            "battery": self.battery(),
+            "battery": level,
+            "battery_status": status,
             "mac_mode": h[0] == 1,
             "polling_rate": {v: k for k, v in POLLING_RATES.items()}.get(h[1]),
             "low_latency": h[3] == 3,
             "light_effect": h[9] * 256 + h[10],
         }
+
+    def battery(self):
+        """Battery level in %."""
+        return self.battery_status()[0]
+
+    def notification(self, timeout=1.0):
+        """Next unsolicited notification (wireless cmd 0x0A), or None after `timeout` seconds."""
+        raise AulaError("notifications are only sent over the 2.4G dongle and Bluetooth")
+
+    def factory_reset(self, mode=0, confirm=False):
+        """Factory reset (wireless cmd 0x06, USB cmd 0x11): restores the factory settings, so expect to lose the whole
+        configuration. Refuses unless confirm=True. `mode` is the driver's reset argument: it only ever sends 0,
+        other values are not known. Not tested on a keyboard."""
+        if confirm is not True:
+            raise AulaError("factory_reset() erases the keyboard's configuration; pass confirm=True to do it")
+        return self._factory_reset(_check(mode, range(256), "reset mode"))
 
     def update(self, change):
         """Read the settings block, apply `change(data)` in place, write it back and verify it."""
@@ -592,8 +613,17 @@ class Usb(_Device):
         r = self.h.get_feature_report(self.REPORT_ID, self.LEN + 1)
         return r[1:] if r and r[0] == self.REPORT_ID else r
 
-    def battery(self):
-        return self._xfer([135, 0, 0, 1, 0, 2, 0])[7]
+    def battery_status(self):
+        """(battery level in %, status byte)."""
+        r = self._xfer([135, 0, 0, 1, 0, 2, 0])
+        return r[7], r[8]
+
+    def _factory_reset(self, mode):
+        # Header from the driver, mode in byte 1; it sends the report and reads no answer (not verified).
+        p = [0] * self.LEN
+        p[:7] = [0x11, mode, 0, 1, 0, 1, 0]
+        self.h.send_feature_report([self.REPORT_ID] + p)
+        return True
 
     def get_basic(self):
         return self._xfer([132, 0, 0, 1, 0, 128])[7:135]
@@ -658,6 +688,7 @@ class Ble(_Device):
 
     def __init__(self, h):
         self.h = h
+        self._notes = []  # unsolicited 0x0A frames seen by any read, for notification()
 
     def _packet(self, head):
         p = [0] * self.LEN
@@ -669,6 +700,8 @@ class Ble(_Device):
         r = self.h.read(64, timeout_ms)
         if r and r[0] == self.REPORT_ID:  # macOS prefixes the report id
             r = r[1:]
+        if r and r[0] == 0x0A:  # every reply reader filters by cmd, so it skips these; keep them for notification()
+            self._notes.append(r[: self.LEN])
         return r
 
     def _frames(self, head, cmd, frames, timeout, need=None):
@@ -687,9 +720,36 @@ class Ble(_Device):
                     got[r[2]] = r[4:-1]
         return got
 
-    def battery(self):
+    def battery_status(self):
+        """(battery level in %, status byte), or (None, None) if the keyboard does not answer."""
         got = self._frames([74, 0, 0, 0], 74, 1, 5)
-        return got[0][0] if got else None
+        return (got[0][0], got[0][1]) if got else (None, None)
+
+    def notification(self, timeout=1.0):
+        """Next unsolicited 0x0A frame, decoded: {"type": "online", "online": bool} (keyboard connected to the
+        dongle or not, the only type the driver handles), {"type": "battery", "level": %, "status": byte},
+        or {"type": n, "data": [...]} for others. None if nothing arrives within `timeout` seconds."""
+        end = time.time() + timeout
+        while not self._notes and time.time() < end:
+            self._read(50)
+        if not self._notes:
+            return None
+        r = self._notes.pop(0)
+        if r[4] == 2:  # read by position, like the driver, whatever the length byte says
+            return {"type": "online", "online": r[5] == 1}
+        if r[4] == 5:
+            return {"type": "battery", "level": r[5], "status": r[6]}
+        return {"type": r[4], "data": r[4 : 4 + (r[3] & 0x0F)]}
+
+    def _factory_reset(self, mode):
+        # Sent once, like the driver's request; it then waits for a one-frame cmd 0x06 answer.
+        self.h.write([self.REPORT_ID] + self._packet([6, 1, 0, mode]))
+        end = time.time() + 3
+        while time.time() < end:
+            r = self._read(50)
+            if r and r[0] == 6:
+                return True
+        return False
 
     def head(self):
         got = self._frames([68, 1, 0, 16], 68, 10, 0.1)  # frame 0 always arrives
