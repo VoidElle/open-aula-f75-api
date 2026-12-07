@@ -3,6 +3,7 @@
 Run: .venv/bin/python -m pytest
 """
 import copy
+import time
 
 import pytest
 from fakehid import FakeHid, FakeUsb, FakeWireless, frame, settings_block
@@ -54,7 +55,7 @@ def test_head_asks_only_for_frame_0():
 
 def test_frames_honours_its_timeout(monkeypatch):
     clock = iter(range(1000))
-    monkeypatch.setattr(aula.time, "time", lambda: next(clock) / 10)  # 0.1 s per call
+    monkeypatch.setattr(time, "time", lambda: next(clock) / 10)  # 0.1 s per call
     kb = aula.Ble(FakeHid())
     assert kb._frames([0x44, 1, 0, 16], 0x44, 10, 1) == {} and next(clock) < 30
 
@@ -94,7 +95,7 @@ def test_reads_ignore_frames_with_a_bad_checksum():
 @pytest.mark.parametrize("make", [dongle, ble])
 def test_timeout_0_is_not_the_default(make, monkeypatch):
     clock = iter(range(10**6))
-    monkeypatch.setattr(aula.time, "time", lambda: next(clock) / 1000)  # 1 ms per call
+    monkeypatch.setattr(time, "time", lambda: next(clock) / 1000)  # 1 ms per call
     kb = make()
     kb.h.mem.pop("settings")  # the keyboard does not answer
     assert kb.get_basic(timeout=0) is None and next(clock) < 1000

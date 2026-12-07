@@ -1,6 +1,6 @@
-import pytest
+import time
 
-import open_aula_f75_api as aula
+import pytest
 
 
 @pytest.fixture(autouse=True)
@@ -13,5 +13,5 @@ def no_sleep(monkeypatch):
         now[0] += 0.001
         return now[0]
 
-    monkeypatch.setattr(aula.time, "time", clock)
-    monkeypatch.setattr(aula.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(time, "time", clock)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
