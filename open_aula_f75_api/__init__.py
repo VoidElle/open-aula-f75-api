@@ -271,16 +271,32 @@ def encode_macros(macros: Sequence[tuple[str, Sequence[MacroEvent]]]) -> list[in
 
 
 def _macro_entries(data):
-    """(offset, length) of each macro in a table; the first offset gives the number of macros (0 if zeroed)."""
-    n = min((data[0] | data[1] << 8) // 4, len(data) // 4) if len(data) >= 4 else 0
-    return [(data[4 * i] | data[4 * i + 1] << 8, data[4 * i + 2] | data[4 * i + 3] << 8) for i in range(n)]
+    """(offset, length) of each macro the table header lists: [] for an empty table (first offset below 4), None
+    while the header runs past the bytes read so far. Raises AulaError for a header no table can have (at most 256
+    macros, the first offset 4 * their number, every macro after the header and within MACRO_PAGES pages)."""
+    first = data[0] | data[1] << 8 if len(data) >= 2 else 0
+    n = first // 4
+    if n == 0:
+        return []
+    if first % 4 or n > 256:
+        raise AulaError(f"invalid macro table header: first offset {first}")
+    if 4 * n > len(data):
+        return None
+    entries = [(data[4 * i] | data[4 * i + 1] << 8, data[4 * i + 2] | data[4 * i + 3] << 8) for i in range(n)]
+    if any(o < first or o + size > 512 * MACRO_PAGES for o, size in entries):
+        raise AulaError("invalid macro table header: a macro lies outside the table")
+    return entries
 
 
 def decode_macros(data: Sequence[int]) -> list[Macro]:
-    """Inverse of encode_macros(): [(name, [(key, action, delay_ms), ...]), ...]. Unknown codes are shown as hex."""
+    """Inverse of encode_macros(): [(name, [(key, action, delay_ms), ...]), ...]. Unknown codes are shown as hex.
+    Raises AulaError for a table whose header is invalid or lists macros past the end of `data`."""
     names = {k: {c: n for n, c in codes.items()} for k, codes in _MACRO_KINDS.items()}
+    entries = _macro_entries(data)
+    if entries is None or any(o + size > len(data) for o, size in entries):
+        raise AulaError("the macro table ends before the macros its header lists")
     macros = []
-    for o, size in _macro_entries(data):
+    for o, size in entries:
         body = data[o : o + size] or [0]
         events = []
         for i in range(1 + body[0], len(body) - 3, 4):
@@ -292,17 +308,40 @@ def decode_macros(data: Sequence[int]) -> list[Macro]:
 
 
 def _macro_complete(data):
-    """True once the pages read so far hold every macro the table header lists (or all MACRO_PAGES pages)."""
-    end = max((o + n for o, n in _macro_entries(data)), default=0)
-    return bool(data) and (end <= len(data) or len(data) >= 512 * MACRO_PAGES)
+    """True once the pages read so far hold every macro the table header lists, or page 0 holds an invalid header
+    (the read stops there and decode_macros() refuses it)."""
+    if not data:
+        return False
+    try:
+        entries = _macro_entries(data)
+    except AulaError:
+        return True
+    return entries is not None and max((o + n for o, n in entries), default=0) <= len(data)
 
 
 def _macro_pages(data):
     """The table padded with zeros to whole 512-byte pages (at least one, so [] clears the table)."""
     if len(data) > 512 * MACRO_PAGES:
         raise ValueError(f"the macro table has at most {512 * MACRO_PAGES} bytes")
-    data = list(data) + [0] * (-len(data) % 512 if data else 512)
+    data = _bytes(data) + [0] * (-len(data) % 512 if data else 512)
     return [data[i : i + 512] for i in range(0, len(data), 512)]
+
+
+def _macro_writes(pages):
+    """(page number, bytes) in the order to write them. Page 0 holds the header, so writing it first and failing on a
+    later page would leave the new header over old pages. The logs do not show that the firmware accepts pages out of
+    order, so the order stays 0..n-1: an all-zero page 0 (an empty table) first, then pages 1..n-1, then the real page
+    0. A write that fails partway leaves the old table (failure on the first write) or an empty one, never a mix."""
+    if len(pages) == 1:
+        return [(0, pages[0])]
+    return [(0, [0] * 512)] + [(i, pages[i]) for i in range(1, len(pages))] + [(0, pages[0])]
+
+
+def _bytes(data):
+    """`data` as a list, if every value is an int 0-255 (bool excluded, as in valid()); ValueError otherwise."""
+    if not all(type(b) is int and 0 <= b <= 255 for b in data):
+        raise ValueError("every value must be an int 0-255")
+    return list(data)
 
 
 def _keymap_bytes(layer):
@@ -315,10 +354,12 @@ def _keymap_bytes(layer):
 def _keymap_data(layer, data):
     if len(data) not in (504, 512):
         raise ValueError("a keymap layer has 504 bytes (512 with the end marker)")
-    # Fn (type 0x0D) on layer 0 is the only way to reach layers 1 and 2 and the keyboard's own Fn shortcuts.
-    if layer == 0 and not any(data[i] == 0x0D for i in range(0, 504, 4)):
+    data = _bytes(data)
+    # Fn (type 0x0D) on layer 0 is the only way to reach layers 1 and 2 and the keyboard's own Fn shortcuts; only the
+    # slots of real keys count (key with keymap position p at p - 8).
+    if layer == 0 and not any(data[p - 8] == 0x0D for p, _ in KEYS.values()):
         raise AulaError("refusing to write layer 0 without a Fn key: layers 1 and 2 would become unreachable")
-    return list(data[:504]) + KEYMAP_TAIL
+    return data[:504] + KEYMAP_TAIL
 
 
 def _check(value, allowed, what):
@@ -668,24 +709,36 @@ class Usb(_Device):
         p = [0] * self.LEN
         p[: len(head)] = head
         p[7 : 7 + len(data)] = data
-        self.h.send_feature_report([self.REPORT_ID] + p)
-        if not head[0] & 0x80:  # writes get no echo (verified): they are checked by reading back
-            return []
-        r = self.h.get_feature_report(self.REPORT_ID, self.LEN + 1)
+        try:
+            self.h.send_feature_report([self.REPORT_ID] + p)
+            if not head[0] & 0x80:  # writes get no echo (verified): they are checked by reading back
+                return []
+            r = self.h.get_feature_report(self.REPORT_ID, self.LEN + 1)
+        except OSError as e:  # hidapi raises OSError when the keyboard is gone
+            raise AulaError(f"USB transfer of command 0x{head[0]:02X} failed: {e}") from e
         # a read reply echoes the 7-byte header, then only the data asked for (header bytes 5-6, LE, at most 512)
         n = min(p[5] | p[6] << 8, self.LEN - 7)
         if not r or len(r) < 8 + n or r[0] != self.REPORT_ID or list(r[1:8]) != p[:7]:
             raise AulaError(f"no valid USB reply to command 0x{head[0]:02X}")
         return list(r[1:])
 
-    def uuid(self) -> int:
-        """The device UUID (F75_UUID on the F75): cmd 0x82, 6 bytes big endian at offset 7, as the driver reads it."""
-        return int.from_bytes(bytes(self._xfer([130, 1, 0, 1, 0, 6, 0])[7:13]), "big")
+    def _get(self, head, size):
+        """`size` bytes from offset 7 of a read reply, or None without a valid reply (as over wireless)."""
+        try:
+            return self._xfer(head)[7 : 7 + size]
+        except AulaError:
+            return None
+
+    def uuid(self, timeout: float | None = None) -> int | None:
+        """The device UUID (F75_UUID on the F75), or None if the keyboard does not answer: cmd 0x82, 6 bytes big
+        endian at offset 7, as the driver reads it. `timeout` is ignored (USB answers at once)."""
+        r = self._get([130, 1, 0, 1, 0, 6, 0], 6)
+        return None if r is None else int.from_bytes(bytes(r), "big")
 
     def battery_status(self) -> tuple[int | None, int | None]:
-        """(battery level in %, status byte)."""
-        r = self._xfer([135, 0, 0, 1, 0, 2, 0])
-        return r[7], r[8]
+        """(battery level in %, status byte), or (None, None) if the keyboard does not answer."""
+        r = self._get([135, 0, 0, 1, 0, 2, 0], 2)
+        return (r[0], r[1]) if r else (None, None)
 
     def _factory_reset(self, mode):
         # Header from the driver, mode in byte 1; it sends the report and reads no answer, so it is not verified.
@@ -694,11 +747,13 @@ class Usb(_Device):
         self.h.send_feature_report([self.REPORT_ID] + p)
         return True
 
-    def get_basic(self) -> list[int]:
-        return self._xfer([132, 0, 0, 1, 0, 128])[7:135]
+    # The getters take `timeout` like the wireless ones, so the same call works on every connection; USB ignores it.
+    def get_basic(self, timeout: float | None = None) -> list[int] | None:
+        return self._get([132, 0, 0, 1, 0, 128], 128)
 
-    def head(self) -> list[int]:
-        return self.get_basic()[:14]
+    def head(self) -> list[int] | None:
+        data = self.get_basic()
+        return None if data is None else data[:14]
 
     def set_basic(self, data: Sequence[int]) -> bool:
         if not valid(data):
@@ -709,48 +764,53 @@ class Usb(_Device):
 
     # The whole 512-byte table sits at offset 7 of the read reply (verified against the 2.4G read) and of the write,
     # as the driver's set_light_color writes it; the driver's USB read takes it 7 bytes early, a driver bug.
-    def get_color_table(self) -> list[int]:
-        return self._xfer([138, 0, 0, 1, 0, 128, 2])[7:519]
+    def get_color_table(self, timeout: float | None = None) -> list[int] | None:
+        return self._get([138, 0, 0, 1, 0, 128, 2], 512)
 
     def set_color_table(self, data: Sequence[int]) -> bool:
         if len(data) not in (490, 512):
             raise ValueError("a color table has 512 bytes (490 when read over 2.4G)")
-        data = list(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else list(data)
+        data = _bytes(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else _bytes(data)
         self._xfer([10, 0, 0, 1, 0, 0, 2], data)
         time.sleep(0.1)
         return self.get_color_table() == data
 
-    def get_key_planes(self) -> list[int]:
-        return self._xfer([134, 0, 0, 1, 0, 128, 1])[7:385]
+    def get_key_planes(self, timeout: float | None = None) -> list[int] | None:
+        return self._get([134, 0, 0, 1, 0, 128, 1], 378)
 
     def set_key_planes(self, data: Sequence[int]) -> bool:
         if len(data) != 378:
             raise ValueError("per-key colors are 378 bytes (3 planes of 126)")
+        data = _bytes(data)
         self._xfer([6, 0, 0, 1, 0, 128, 1], data)
         time.sleep(0.1)
-        return self.get_key_planes() == list(data)
+        return self.get_key_planes() == data
 
-    def get_keymap(self, layer: int) -> list[int]:
-        return self._xfer([131, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1])[7:511]
+    def get_keymap(self, layer: int, timeout: float | None = None) -> list[int] | None:
+        return self._get([131, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1], 504)
 
     def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
         data = _keymap_data(layer, data)
+        # declares 504 bytes (F8 01) and sends 512, ending with 5A A5, like the driver (verified on the keyboard)
         self._xfer([3, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1], data)
         time.sleep(0.1)
         return self.get_keymap(layer) == data[:504]
 
-    def get_macro_table(self) -> list[int]:
+    def get_macro_table(self, timeout: float | None = None) -> list[int] | None:
         """The macro table in whole 512-byte pages: cmd 0x85 (not used by the driver), the page in header byte 4."""
         data = []
         while not _macro_complete(data):
-            data += self._xfer([133, 0, 0, 1, len(data) // 512, 0, 2])[7:519]
+            page = self._get([133, 0, 0, 1, len(data) // 512, 0, 2], 512)
+            if page is None:
+                return None
+            data += page
         return data
 
     def set_macro_table(self, data: Sequence[int]) -> bool:
         """Write the macro table (encode_macros()) in 512-byte pages and read it back. Header from the driver,
         [5, 0, 0, pages, page, length (16-bit LE)]."""
         pages = _macro_pages(data)
-        for i, page in enumerate(pages):
+        for i, page in _macro_writes(pages):
             self._xfer([5, 0, 0, len(pages), i, 0, 2], page)
         time.sleep(0.1)
         return self.get_macro_table() == [b for p in pages for b in p]
@@ -783,27 +843,42 @@ class Ble(_Device):
             self._notes.append(r[: self.LEN])
         return r
 
-    def _frames(self, head, cmd, frames, timeout, need=None):
+    def _frames(self, head, cmd, frames, timeout=None, need=None):
         """Re-ask and merge until every frame index in `need` (default: all) has been seen once
-        (the firmware drops frames)."""
+        (the firmware drops frames). `timeout` in seconds, None for TIMEOUT."""
         p = self._packet(head)
         need = set(range(frames)) if need is None else set(need)
-        got = {}
+        got, last = {}, None
+        reply = 0.15 + 0.004 * frames  # seconds a reply lasts after its request (measured over Bluetooth)
         while self._read(1):  # drop late frames of an earlier reply (another layer or page) before asking
             pass
-        end = time.time() + timeout
+        end = time.time() + (self.TIMEOUT if timeout is None else timeout)
         while time.time() < end and not need <= got.keys():
             self.h.write([self.REPORT_ID] + p)
             # Over Bluetooth a reply ends ~40 ms + 4 ms per frame after the request, and only about one frame in four
             # survives, the phase changing with each request: re-asking right after the reply (not during it, which
             # measured slower) read the settings block in 23 s on average instead of 57 s with a 0.9 s interval.
-            t = min(time.time() + 0.15 + 0.004 * frames, end)
+            t = min(time.time() + reply, end)
             while time.time() < t and not need <= got.keys():
                 r = self._read(30)
-                if r and r[0] == cmd and r[1] == frames and r[2] < frames:
-                    got[r[2]] = r[4:-1]
-        while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
-            pass
+                # The checksum rejects corrupt frames (real replies carry it, as writes do). No keymap or macro reply
+                # was logged, so whether its length byte echoes the layer or page is unknown: a late frame of an
+                # earlier reply cannot be told apart here, and the drains before the request and after the read
+                # remove them.
+                if (r and len(r) >= self.LEN and r[0] == cmd and r[1] == frames and r[2] < frames
+                        and r[18] == (self.REPORT_ID + sum(r[:18])) % 256):
+                    got[r[2]] = r[4:18]
+                    last = r[2]
+        # Let the rest of the reply pass: a write sent during it is ignored, and its late frames would fill gaps of the
+        # next read (another layer or page). Frames come in order, so once the last one came the reply is over and
+        # 50 ms of silence is enough (every 2.4G read); otherwise wait for a silent window as long as a reply.
+        quiet = 0.05 if last == frames - 1 else reply
+        t = time.time() + quiet
+        while time.time() < t:
+            r = self._read(10)
+            if r:
+                quiet = 0.05 if r[0] == cmd and r[2] == frames - 1 else quiet
+                t = time.time() + quiet
         return got
 
     def uuid(self, timeout: float = 5) -> int | None:
@@ -847,7 +922,7 @@ class Ble(_Device):
         return self._frames([68, 1, 0, 16], 68, 10, 10, [0]).get(0)
 
     def get_basic(self, timeout: float | None = None) -> list[int] | None:
-        got = self._frames([68, 1, 0, 16], 68, 10, timeout or self.TIMEOUT)
+        got = self._frames([68, 1, 0, 16], 68, 10, timeout)
         return [b for i in range(10) for b in got[i]][:128] if len(got) == 10 else None
 
     def set_basic(self, data: Sequence[int]) -> bool:
@@ -859,7 +934,7 @@ class Ble(_Device):
         return self.get_basic() == list(data)
 
     def get_color_table(self, timeout: float | None = None) -> list[int] | None:
-        got = self._frames([73, 1, 0, 16], 73, 35, timeout or self.TIMEOUT)
+        got = self._frames([73, 1, 0, 16], 73, 35, timeout)
         return [b for i in range(35) for b in got[i]] if len(got) == 35 else None
 
     def set_color_table(self, data: Sequence[int]) -> bool:
@@ -867,14 +942,14 @@ class Ble(_Device):
         if len(data) not in (490, 512):
             raise ValueError("a color table has 512 bytes (490 when read over 2.4G)")
         # Always the whole table, like the driver: the keyboard does not keep the bytes a shorter transfer leaves out.
-        data = list(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else list(data)
+        data = _bytes(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else _bytes(data)
         if not self._send_frames(9, data):
             return False
         time.sleep(0.3)
         return self.get_color_table() == data[:490]
 
     def get_key_planes(self, timeout: float | None = None) -> list[int] | None:
-        got = self._frames([66, 1, 0, 0], 66, 27, timeout or self.TIMEOUT)
+        got = self._frames([66, 1, 0, 0], 66, 27, timeout)
         return [b for i in range(27) for b in got[i]] if len(got) == 27 else None
 
     def set_key_planes(self, data: Sequence[int]) -> bool:
@@ -882,13 +957,13 @@ class Ble(_Device):
         if len(data) != 378:
             raise ValueError("per-key colors are 378 bytes (3 planes of 126)")
         # Padded to 512 bytes (37 frames), like the driver.
-        if not self._send_frames(2, list(data) + [0] * 134):
+        if not self._send_frames(2, _bytes(data) + [0] * 134):
             return False
         time.sleep(0.3)
         return self.get_key_planes() == list(data)
 
     def get_keymap(self, layer: int, timeout: float | None = None) -> list[int] | None:
-        got = self._frames([65, 1, 0, _check(layer, LAYERS, "layer") << 4], 65, 36, timeout or self.TIMEOUT)
+        got = self._frames([65, 1, 0, _check(layer, LAYERS, "layer") << 4], 65, 36, timeout)
         return [b for i in range(36) for b in got[i]] if len(got) == 36 else None
 
     def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
@@ -899,10 +974,11 @@ class Ble(_Device):
         return self.get_keymap(layer) == list(data[:504])
 
     def get_macro_table(self, timeout: float | None = None) -> list[int] | None:
-        """The macro table in whole 512-byte pages (0x43, not used by the driver: 37 frames per page)."""
+        """The macro table in whole 512-byte pages (0x43, not used by the driver: 37 frames per page).
+        `timeout` applies to each page."""
         data = []
         while not _macro_complete(data):
-            got = self._frames([67, 1, 0, len(data) // 512 << 4], 67, 37, timeout or self.TIMEOUT)
+            got = self._frames([67, 1, 0, len(data) // 512 << 4], 67, 37, timeout)
             if len(got) != 37:
                 return None
             data += [b for i in range(37) for b in got[i]][:512]
@@ -912,7 +988,7 @@ class Ble(_Device):
         """Write the macro table (encode_macros()) in 512-byte pages, the page number in the length byte's flag,
         and read it back."""
         pages = _macro_pages(data)
-        if not all(self._send_frames(3, page, flag=i) for i, page in enumerate(pages)):
+        if not all(self._send_frames(3, page, flag=i) for i, page in _macro_writes(pages)):
             return False
         time.sleep(0.3)
         return self.get_macro_table() == [b for p in pages for b in p]

@@ -65,6 +65,41 @@ def test_reads_drop_late_frames_of_an_earlier_reply():
     assert kb.get_keymap(0) == kb.h.mem["keymap"][0]
 
 
+def test_reads_wait_out_the_previous_reply():
+    # Layer 1 is read in two requests; frames 21-35 of the second reply come after a pause (1 ms per empty read),
+    # longer than 50 ms but shorter than a reply. They must not fill the next read, of layer 0.
+    kb, asks = dongle(), []
+    write = kb.h.write
+
+    def late_tail(data):
+        write(data)
+        if data[1] == 0x41 and data[4] == 0x10:
+            asks.append(data)
+            reply = kb.h.reports[-36:]
+            kb.h.reports[-36:] = reply[:20] + reply[21:] if len(asks) == 1 else reply[:21] + [[]] * 100 + reply[21:]
+
+    kb.h.write = late_tail
+    assert kb.get_keymap(1) == kb.h.mem["keymap"][1] and len(asks) == 2
+    assert kb.get_keymap(0) == kb.h.mem["keymap"][0]
+
+
+def test_reads_ignore_frames_with_a_bad_checksum():
+    kb = aula.Ble(FakeHid())
+    bad = frame(0x44, 10, 0, 14, *[0xEE] * 14)
+    bad[-1] ^= 1
+    kb.h.write = lambda data: kb.h.reports.extend([bad, frame(0x44, 10, 0, 14, *range(14))])
+    assert kb.head() == list(range(14))
+
+
+@pytest.mark.parametrize("make", [dongle, ble])
+def test_timeout_0_is_not_the_default(make, monkeypatch):
+    clock = iter(range(10**6))
+    monkeypatch.setattr(aula.time, "time", lambda: next(clock) / 1000)  # 1 ms per call
+    kb = make()
+    kb.h.mem.pop("settings")  # the keyboard does not answer
+    assert kb.get_basic(timeout=0) is None and next(clock) < 1000
+
+
 def test_connect_order(monkeypatch):
     devices = {aula.Dongle.PID: FakeWireless(online=False), aula.Ble.PID: FakeWireless()}
     monkeypatch.setattr(aula, "_open", lambda vid, pid, page: devices.get(pid) if vid == 0x3554 else None)
@@ -371,6 +406,83 @@ def test_set_macros(make):
 
 
 @pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_failed_macro_write_never_leaves_a_mixed_table(make):
+    kb = make()
+    old = [(f"old{i}", [("B", "down", i)] * 30) for i in range(5)]  # 2 pages
+    kb.set_macros(old)
+    if make is usb:
+        send = kb.h.send_feature_report
+
+        def fail_page_1(data):
+            if data[1] == 5 and data[5] == 1:
+                raise OSError("write error")
+            send(data)
+
+        kb.h.send_feature_report = fail_page_1
+    else:
+        write = kb.h.write
+        kb.h.write = lambda data: None if data[1] == 3 and data[4] >> 4 == 1 else write(data)  # page 1: no echo
+    with pytest.raises(aula.AulaError):
+        kb.set_macros([(f"new{i}", [("A", "down", i)] * 40) for i in range(5)])  # 2 pages
+    assert kb.macros() == []  # page 0 was cleared first; the new header goes last
+
+
+def test_macro_page_write_order():
+    kb = dongle()
+    kb.set_macros([(f"m{i}", [("A", "down", i)] * 40) for i in range(5)])  # 2 pages
+    starts = [(f[3] >> 4, f[4:18]) for f in kb.h.frames(3) if f[2] == 0]
+    assert [page for page, _ in starts] == [0, 1, 0] and not any(starts[0][1]) and any(starts[2][1])
+    kb.set_macros([])
+    assert [f[3] >> 4 for f in kb.h.frames(3)][111:] == [0] * 37  # one page: written once
+
+
+def test_invalid_macro_headers():
+    with pytest.raises(aula.AulaError):
+        aula.decode_macros([0xFF] * 512)
+    for header in ([6, 0, 1, 0], [4, 0, 0xFF, 0x7F], [8, 0, 1, 0, 2, 0, 1, 0]):
+        with pytest.raises(aula.AulaError):  # offset not 4n, length past 16 pages, macro inside the header
+            aula.decode_macros(header + [0] * 504)
+    assert aula.decode_macros([2, 0] + [0] * 510) == []  # no macro
+    with pytest.raises(aula.AulaError):
+        aula.decode_macros(aula.encode_macros([("x", [("A", "down", 0)] * 150)])[:512])  # cut short
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_macro_reads_stop_at_the_table_end(make):
+    kb = make()
+
+    def pages_read():
+        if make is usb:
+            return {f[5] for f in kb.h.features if f[1] == 0x85}, sum(f[1] == 0x85 for f in kb.h.features)
+        return {f[3] >> 4 for f in kb.h.frames(0x43)}, 0
+
+    kb.h.mem["macros"][:] = [0xFF] * 8192  # a garbage table: page 0 only, and macros() refuses it
+    assert kb.get_macro_table() == [0xFF] * 512 and pages_read()[0] == {0}
+    with pytest.raises(aula.AulaError):
+        kb.macros()
+    for name, pages in (("abc", 1), ("abcd", 2)):  # 4 + 1 + len(name) + 4 * 126: 512 or 513 bytes
+        table = aula.encode_macros([(name, [("A", "down", 0)] * 126)])
+        kb.h.mem["macros"][:] = table + [0] * (8192 - len(table))
+        assert len(kb.get_macro_table()) == 512 * pages and len(table) == 511 + pages
+        assert kb.macros()[0][0] == name
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_raw_setters_refuse_values_that_are_not_bytes(make):
+    kb = make()
+    for bad in (256, -1, True, 1.0):
+        with pytest.raises(ValueError):
+            kb.set_keymap(1, [bad] + [0] * 503)
+        with pytest.raises(ValueError):
+            kb.set_color_table([bad] + [0] * 511)
+        with pytest.raises(ValueError):
+            kb.set_key_planes([0] * 377 + [bad])
+        with pytest.raises(ValueError):
+            kb.set_macro_table([4, 0, 1, 0, bad])
+    assert not sent(kb) and uuid_reads(kb) == 0
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 def test_assign_macro(make):
     kb = make()
     kb.assign_macro(2, "CAPS", 3, "button")
@@ -430,14 +542,15 @@ def test_another_model_is_never_written(make, write):
     assert kb.settings().polling_rate == 1000 and kb.keymap(0) and kb.macros() == []  # reads still work
 
 
-def test_no_uuid_answer_means_no_write():
-    kb = aula.Dongle(FakeWireless(online=False))  # the hello/UUID frame never comes
+@pytest.mark.parametrize("cls", [aula.Dongle, aula.Ble])
+def test_no_uuid_answer_means_no_write(cls):
+    kb = cls(FakeWireless(online=False, drop=cls is aula.Ble))  # the hello/UUID frame never comes
     with pytest.raises(aula.AulaError, match="not an AULA F75"):
         kb.set_mac_mode(True)
     assert not sent(kb)
 
 
-@pytest.mark.parametrize("make", [usb, dongle])
+@pytest.mark.parametrize("make", [usb, dongle, ble])
 def test_model_check_opt_out(make, monkeypatch):
     kb = type(make())(make().h, check_model=False)
     kb.h.mem["uuid"] = F75_D
@@ -459,7 +572,9 @@ def test_layer_0_keeps_a_fn_key(make):
         kb.assign_macro(0, "FN", 0)
     no_fn = aula._keymap_bytes(0)
     no_fn[212:216] = [0] * 4  # FN (position 220) cleared
-    for table in ([0] * 504, [0] * 512, no_fn):
+    fn_off_key = list(no_fn)
+    fn_off_key[400:404] = [0x0D, 0, 0, 0]  # Fn at offset 400, where no key is
+    for table in ([0] * 504, [0] * 512, no_fn, fn_off_key):
         with pytest.raises(aula.AulaError, match="Fn key"):
             kb.set_keymap(0, table)
     assert not sent(kb, 1 if not isinstance(kb, aula.Usb) else 3) and kb.keymap(0)["FN"] == "FN"

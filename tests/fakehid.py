@@ -54,6 +54,7 @@ def memory():
         "keymap": [[(i + layer) % 256 for i in range(504)] for layer in range(3)],
         "macros": [0] * 512 * 16,
         "uuid": list((3298534883533).to_bytes(6, "big")),  # the F75
+        "battery": [100, 1],  # level %, status
     }
 
 
@@ -82,8 +83,6 @@ class FakeWireless(FakeHid):
             return self.mem["keymap"][flag], 0
         if name == "macros":
             return self.mem["macros"], 512 * flag
-        if name == "battery":
-            return [100, 1], 0
         return self.mem.get(name, []), 0
 
     def write(self, data):
@@ -94,7 +93,7 @@ class FakeWireless(FakeHid):
         cmd, total, idx, length = p[:4]
         if cmd in self.READS:
             name, n = self.READS[cmd]
-            if name == "uuid" and not self.online:
+            if name not in self.mem or name == "uuid" and not self.online:  # no answer
                 return
             region, base = self._region(name, length >> 4)
             self.asks += 1
@@ -138,12 +137,11 @@ class FakeUsb(FakeHid):
         p, m = data[1:], self.mem
         reads = {0x84: lambda: m["settings"], 0x8A: lambda: m["colors"], 0x86: lambda: m["planes"],
                  0x83: lambda: m["keymap"][p[1]], 0x85: lambda: m["macros"][512 * p[4] : 512 * p[4] + 512],
-                 0x87: lambda: [100, 1], 0x82: lambda: m["uuid"]}
+                 0x87: lambda: m.get("battery"), 0x82: lambda: m["uuid"]}
         writes = {0x04: ("settings", 128), 0x0A: ("colors", 512), 0x06: ("planes", 378)}
         if p[0] in reads:
-            n = min(p[5] | p[6] << 8, 512)
-            reply = list(reads[p[0]]())[:n]
-            self.feature = [6] + p[:7] + reply + [0] * (n - len(reply))
+            n, reply = min(p[5] | p[6] << 8, 512), reads[p[0]]()
+            self.feature = None if reply is None else [6] + p[:7] + list(reply)[:n] + [0] * (n - len(reply[:n]))
         elif p[0] in writes:
             name, n = writes[p[0]]
             m[name] = p[7 : 7 + n]

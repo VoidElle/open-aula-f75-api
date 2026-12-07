@@ -3,7 +3,7 @@
 Run: .venv/bin/python -m pytest
 """
 import pytest
-from fakehid import FakeHid, FakeWireless, frame
+from fakehid import FakeHid, FakeUsb, FakeWireless, frame
 
 import open_aula_f75_api as aula
 
@@ -56,15 +56,31 @@ def test_usb_battery_status():
 
 @pytest.mark.parametrize("reply", [None, [], [6, 0x87, 0, 0, 1, 0, 2, 0, 57], [6, 0x84, 0, 0, 1, 0, 2, 0, 57, 1]])
 def test_usb_refuses_short_or_mismatched_replies(reply):
-    kb = aula.Usb(FakeHid(feature=reply))
-    with pytest.raises(aula.AulaError):
-        kb.battery_status()
-    with pytest.raises(aula.AulaError):
+    kb = aula.Usb(FakeHid(feature=reply))  # a failed read returns None, as over wireless
+    assert kb.battery_status() == (None, None) and kb.uuid() is None and kb.get_basic() is None
+    assert kb.get_keymap(0, timeout=0) is None and kb.get_macro_table() is None
+    with pytest.raises(aula.AulaError, match="could not read settings"):
         kb.info()
 
 
+def test_usb_wraps_hidapi_errors():
+    kb = aula.Usb(FakeUsb(), check_model=False)
+
+    def gone(data):
+        raise OSError("read error")
+
+    kb.h.send_feature_report = gone
+    assert kb.get_basic() is None
+    with pytest.raises(aula.AulaError, match="USB transfer of command 0x04 failed"):
+        kb.set_basic(kb.h.mem["settings"])
+
+
+@pytest.mark.parametrize("fake", [FakeUsb, FakeWireless])
 @pytest.mark.parametrize("status, cable", [(1, False), (0x10, True), (0x11, True), (None, None)])
-def test_info_cable_bit(monkeypatch, status, cable):
-    kb = aula.Dongle(FakeWireless())
-    monkeypatch.setattr(kb, "battery_status", lambda: (100, status))
+def test_info_cable_bit(fake, status, cable):
+    kb = (aula.Usb if fake is FakeUsb else aula.Dongle)(fake())
+    if status is None:
+        del kb.h.mem["battery"]  # the keyboard does not answer the battery read
+    else:
+        kb.h.mem["battery"] = [100, status]
     assert kb.info()["cable"] is cable
