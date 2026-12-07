@@ -69,6 +69,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 - **`factory_reset()` was never run.** The bytes come from the driver and were checked against a fake device only; the driver only uses mode `0` and does not say what the reset clears. Expect to lose the whole configuration, and take a backup first.
 - **The online/offline notification was not observed.** It comes from the driver; on the dongle only a battery notification was seen (after the first request of a session). Notifications that arrive during another read are queued, not lost. USB has none.
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
+- **Some stored values cannot be written back by their setter.** The test keyboard held low latency `2` and an effect color flag `6`; `set_low_latency()` writes only `3`/`1` and `set_effect_multicolor()` only `7`/`0`, like the driver. `restore()` writes any saved block back as it was.
 - **Speed uses the driver's 1–4 scale.** Brightness goes from 0 to 9, the range the keyboard's own Fn shortcuts step through (verified over USB: 0 at the minimum, 9 at the maximum); the official driver offers only 1–4. The meaning of the other color flags the shortcuts store (`4`, `6`) is not known.
 
 ## Installation
