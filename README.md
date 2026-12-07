@@ -52,7 +52,7 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 
 "Whole API verified" means every read and write was run on the keyboard over that connection, each change read back and restored, and the same parity script gave identical results on all three. Not verified anywhere: macro playback and `factory_reset()`. Bluetooth is slow because it loses most frames of long replies, so reads repeat until every frame has arrived (see [Limitations](#limitations-read-this-first)).
 
-**Windows and Linux: untested.** The library only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](#installation)). If you try it, please open an issue.
+**Windows and Linux: untested.** The library only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](docs/installation.md)). If you try it, please open an issue.
 
 The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the same driver, but some use a different protocol or settings layout. If you try another one, please open an issue with the model, the output of [`examples/info.py`](examples/info.py) and what worked.
 
@@ -69,91 +69,11 @@ Details, timings and workarounds: [docs/limitations.md](docs/limitations.md).
 
 ## Installation
 
-### 1. What you need
-
-- Python 3.10 or later, on macOS (tested), Windows or Linux (untested).
-- The AULA F75, connected with a USB **data** cable, the 2.4G dongle, or paired over Bluetooth.
-
-### 2. Get the code
-
-```bash
-git clone https://github.com/VoidElle/open-aula-f75-api.git
-cd open-aula-f75-api
-```
-
-### 3. Create the environment
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -e .
-```
-
-This installs the `open_aula_f75_api` package (the `open-aula-f75-api` project, not on PyPI) and its only dependency, [hidapi](https://pypi.org/project/hidapi/). On Windows, use `py -m venv .venv` and `.venv\Scripts\pip install -e .`, then use `.venv\Scripts\python` wherever this guide says `.venv/bin/python`.
-
-On Linux, give your user access to the keyboard's hidraw nodes, then unplug and replug it:
-
-```bash
-echo 'KERNEL=="hidraw*", ATTRS{idVendor}=="258a", ATTRS{idProduct}=="010c", TAG+="uaccess"
-KERNEL=="hidraw*", KERNELS=="*3554:FA07*", TAG+="uaccess"
-KERNEL=="hidraw*", KERNELS=="*3554:FA09*", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-aula-f75.rules
-sudo udevadm control --reload-rules
-```
-
-### 4. Check the connection
-
-```bash
-.venv/bin/python examples/info.py
-```
-
-```
-connection     2.4G
-battery        100
-battery_status 1
-cable          False
-mac_mode       False
-polling_rate   1000
-low_latency    False
-light_effect   1
-effect name    always on
-```
-
-### 5. Take a backup
-
-```bash
-.venv/bin/python examples/backup_restore.py backup backup.json
-```
-
-Over Bluetooth a backup takes many minutes. The file can be restored over any connection with `backup_restore.py restore backup.json`.
+Requirements, setup, the first connection check and the first backup: [docs/installation.md](docs/installation.md).
 
 ## Usage
 
-```python
-import open_aula_f75_api as aula
-
-with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
-    print(kb.info())                # {'connection': '2.4G', 'battery': 100, 'battery_status': 1, 'cable': False, ...}
-    kb.set_light_effect(aula.Effect.RAINBOW)  # or its code, 3: see aula.EFFECTS
-    kb.set_mac_mode(True)
-    kb.set_sleep_timer(600)         # seconds, see aula.SLEEP_TIMES
-    kb.set_effect_brightness(3, 9)  # rainbow at full brightness (0-9)
-    kb.set_effect_color(1, (0, 128, 255))  # "always on" in light blue...
-    kb.set_effect_multicolor(1, False)     # ...instead of its built-in colors
-    kb.set_light_effect(277)               # show the custom effect
-    kb.fill((0, 0, 40))                    # custom effect: every key dim blue...
-    kb.set_key_colors({"W": (255, 0, 0), "A": (255, 0, 0), "S": (255, 0, 0), "D": (255, 0, 0)})  # ...WASD red
-    kb.remap(2, "CAPS", "LCTRL+C")         # Caps sends Ctrl+C on the Fn2 layer
-    print(kb.keymap(1)["F10"])             # MUTE
-    kb.reset_layer(2)                      # back to the factory keymap
-    kb.set_macros([("copy", [("LCTRL", "down", 20), ("C", "down", 20), ("C", "up", 20), ("LCTRL", "up", 0)])])
-    kb.assign_macro(2, "CAPS", 0)          # Caps plays macro 0 once on the Fn2 layer
-    print(kb.macros())                     # [("copy", [("LCTRL", "down", 20), ...])]
-```
-
-Every write raises `aula.AulaError` if the block cannot be read or is malformed, or if it does not read back as written (every connection reads it back).
-
-### API reference
-
-Every member of the package (connection, settings, colors, keymap, macros, raw blocks, constants) is listed in [docs/api.md](docs/api.md).
+A first script and the error contract: [docs/usage.md](docs/usage.md). Every member of the package is listed in [docs/api.md](docs/api.md).
 
 ## Examples
 
@@ -200,7 +120,7 @@ Contributions are welcome.
 
 ### Development
 
-1. Fork and clone the repository, and create the environment (see [Installation](#installation)).
+1. Fork and clone the repository, and create the environment (see [Installation](docs/installation.md)).
 2. Create a feature branch: `git checkout -b feature/name`.
 3. Run the checks before every commit (see [Tests](#tests)): `.venv/bin/ruff check .` and `.venv/bin/python -m pytest`. New behavior needs a test against the fake devices in [`tests/fakehid.py`](tests/fakehid.py).
 4. If you test on a real keyboard, take a backup first with [`examples/backup_restore.py`](examples/backup_restore.py) and restore it after. Never run `factory_reset()` on a keyboard you need.
@@ -208,6 +128,8 @@ Contributions are welcome.
 
 ## Documentation
 
+- [docs/installation.md](docs/installation.md): requirements, setup, connection check and first backup.
+- [docs/usage.md](docs/usage.md): a first script and how errors are raised.
 - [docs/api.md](docs/api.md): every member of the package, with its arguments and errors.
 - [docs/limitations.md](docs/limitations.md): what is slow, refused, untested or not decoded, with timings.
 - [docs/troubleshooting.md](docs/troubleshooting.md): error messages and fixes.
