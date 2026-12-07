@@ -24,8 +24,8 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Read battery | `87 00 00 01 00 02 00` | level (%), status (see [Battery](#battery)) |
 | Read settings | `84 00 00 01 00 80` | 128-byte settings block |
 | Write settings | `04 00 00 01 00 80` + block at offset 7 | — |
-| Read effect colors | `8A 00 00 01 00 80 02` | 512-byte color table (not verified, see below) |
-| Write effect colors | `0A 00 00 01 00 00 02` + table at offset 7 | — |
+| Read effect colors | `8A 00 00 01 00 80 02` | 512-byte color table (offset ambiguous, refused by the library, see below) |
+| Write effect colors | `0A 00 00 01 00 00 02` + table at offset 7 | — (refused by the library, see below) |
 | Read per-key colors | `86 00 00 01 00 80 01` | 378 bytes, planes R, G, B (not verified) |
 | Write per-key colors | `06 00 00 01 00 80 01` + planes at offset 7 | — |
 | Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes (not verified) |
@@ -83,7 +83,9 @@ A per-key color write has the same effect: right after one, a one-frame settings
 
 The per-key tests below explain this: a one-frame write patches a buffer that still holds the data of the last write transfer, whatever its command, and stores that buffer.
 
-The library uses one-frame writes only over Bluetooth, where a full read is not practical: it reads only the frame that holds a field, changes the field and writes that frame back. Frames 1–3 and 6 still arrive rarely, so fields there (Win lock, sleep timer, the brightness and speed of effects 14–20) can take a minute to read. Over 2.4G it reads and writes the whole block.
+The rule for one-frame writes: they are safe only while the keyboard's last write transfer was a settings write. Any other write leaves its data in the buffer (color table, per-key colors, keymap, macros), in this session or an earlier one, also from the official driver. Reads do not refresh the buffer. Over Bluetooth the library refuses a one-frame write after a non-settings write of the same session (and after a write that failed midway), and after each one-frame write it checks, when frame 9 arrives, that the stored block still ends with `5A A5`. A write left by an earlier session cannot be detected before the one-frame write stores it; a full settings write (`restore()` with a block saved over USB or 2.4G) makes one-frame writes safe again.
+
+The library uses one-frame writes only over Bluetooth, where a full read is not practical: it reads only the frame that holds a field, changes the field and writes that frame back. Frames 1–3 and 6 still arrive rarely, so fields there (Win lock, sleep timer, the brightness and speed of effects 15–17) can take a minute to read. Over 2.4G it reads and writes the whole block.
 
 A write sent while the keyboard is still sending the frames of a read reply is ignored (no echo). After a read that stops early, read until no more reply frames arrive before writing (without this, the first write on the dongle took about 1.5 s, the time of one retry).
 
@@ -123,7 +125,7 @@ The driver's `reset_factory(mode)` sends `06 01 00 <mode>` over wireless and wai
 | 58 + 2k | brightness, speed of effect k + 1 (34 slots; the custom effect `277` has none) |
 | 126–127 | end marker `0x5A 0xA5` |
 
-The driver fills the other bytes with constants. This tool never builds a block from scratch: it reads the current one, changes the fields it needs and writes it back.
+The driver fills the other bytes with constants. This library never builds a block from scratch: it reads the current one, changes the fields it needs and writes it back.
 
 The driver offers brightness and speed 1–4 on the F75. The speed byte packs the speed in the high nibble and a color flag in the low nibble (for example `0x37`, speed 3, flag 7). The driver writes flag `7` when the effect uses its built-in colors and `0` when it uses its own color from the color table.
 
@@ -139,6 +141,7 @@ The keyboard's own shortcuts store other values: on the test keyboard, the brigh
 | 483–489 | `03 00 00 00 00 77 01` in the driver (the test keyboard had `CD` instead of `77`; meaning unknown) |
 | 490–505 | zeros |
 | 506–507 | `5A A5`, as at the end of the settings block |
+| 508–511 | zeros |
 
 Wireless reads return 35 frames, bytes 0–489. The driver writes the whole table (37 frames), filled with its defaults plus the current colors, so a driver write resets the other presets. This library reads the table, changes the requested color and writes it back, with the driver's bytes 490–511 over wireless.
 
@@ -146,7 +149,7 @@ A one-frame write (`09 02 01 0E` + bytes 14–27) does not keep the other bytes:
 
 The color flag in the low nibble of an effect's speed byte selects what the effect shows: `7` its built-in colors, `0` its own color (the driver writes only these two). The keyboard's own shortcuts stored `4` and `6`, so `0`–`6` probably pick one of the 7 presets (not checked visually).
 
-Over USB, the driver reads the color table at offset 0 of the reply without skipping the 7-byte header, unlike its other USB reads, and the read header asks for `0x0280` bytes. This library assumes the table starts at offset 7, as in writes. Not verified on a USB connection.
+Over USB, the driver's `get_light_color` returns the reply whole (only the report ID removed), while its other USB reads (`get_basic_info`, `get_custom_light`, `get_keys`, `get_battery`) remove the 7-byte header first. Its store then reads the color of effect k at `reply[offset_color - 7]` = `reply[21k]`, the same index it uses for the wireless reply, which has no header. Its write puts the color at report offset `offset_color` = 21k + 7, that is table byte 21k. So either the USB read reply has no header (unlike every other USB reply) or the driver reads each color 7 bytes early over USB. The two cannot be told apart without a USB test, and a read-modify-write with the wrong offset would shift the whole table by 7 bytes, so the library refuses color table reads and writes over USB (`AulaError`).
 
 ## Per-key colors
 
@@ -177,7 +180,7 @@ Key values (byte 0 is the type):
 | `07`, `08` | — | keyboard functions in the Fn1 layer (for example `08 03 02 00` on F5, `07 00 00 04` on Esc); probably lighting and connection controls, not decoded |
 | `0D` | `0D 00 00 00`, `0D 01 00 00` | Fn keys (`Fn` and `Fn1` in the driver) |
 
-The default layer of the test keyboard is the 80 keys of the key table with their usual usages, plus the hidden ISO keys (`32` at 308, `64` at 312) and the knob (`07 00 00 1D` at 344). Fn1 holds media keys on F1–F12, Win+E on F4, PrtSc, ScrLk and Pause on U, I and O, Insert on Del, Home on End and keyboard functions. Fn2 is empty, and no key of the other layers switches to it.
+The default layer of the test keyboard is the 80 keys of the key table with their usual usages, plus the hidden ISO keys (`32` at 308, `64` at 312) and the knob (`07 00 00 1D` at 344). Fn1 holds the browser on F1, email on F2, Alt+Tab on F3, Win+E on F4, keyboard functions on F5 and F6, media keys on F7–F12 (previous, play/pause, next, mute, volume down, volume up), PrtSc, ScrLk and Pause on U, I and O, Insert on Del, Home on End and other keyboard functions. Fn2 is empty, and no key of the other layers switches to it.
 
 The driver has no reset command for the keymap (the only reset is the [factory reset](#factory-reset), `06` wireless, `11` over USB). Its reset writes its own default table for the layer. For Fn1 that table differs from the keyboard's (no PrtSc, ScrLk, Pause, Insert or Home, and functions on keys that have none on the keyboard), and its default layer has the two wrong key positions above. `reset_layer()` writes the keymap read from the test keyboard instead (`aula.DEFAULT_KEYMAP`).
 
@@ -199,7 +202,7 @@ Each event takes 4 bytes:
 
 The delay (20 bits, in milliseconds) is the pause after the event: the driver's recorder stores the time until the next event. The driver allows 150 events per macro and sets no limit on the number of macros. Its playback modes are "loop until the key is released" (`repeat`, `4`), "loop until any key is pressed" (`button`, `2`) and "loop times" (`circle`, `1`, played `cc` times); new macros default to `circle` once.
 
-The table is written in 512-byte pages. Over wireless each page is a cmd `03` transfer with the page number in the high nibble of every frame's `len` byte, so at most 16 pages (8192 bytes); the driver sends the last page unpadded, the library pads every page to 512 bytes. Over USB each page is one report with header `05 00 00 <pages> <page> <length LE>`; the driver does not wait for an answer (not verified).
+The table is written in 512-byte pages. Over wireless each page is a cmd `03` transfer with the page number in the high nibble of every frame's `len` byte, so at most 16 pages (8192 bytes). The driver sends the last page with its true length; the library pads it to 512 bytes with zeros. With no macros the driver writes nothing, while `set_macros([])` writes one zeroed page, which clears the table. Over USB each page is one report with header `05 00 00 <pages> <page> <length LE>`; the driver does not wait for an answer (not verified).
 
 The driver never reads the macros back. Following the pattern of the other reads (`41`, `42`, `44`, `49` for writes `01`, `02`, `04`, `09`), `43 01 00 (page<<4)` returns 37 frames: the 512 bytes of the page, then 6 bytes that the library ignores. The test keyboard returned zeros for pages 0–2 before any macro was written. After writing a one-page and a two-page table, both pages read back as written, also after a keymap and a settings write in between, so the read returns the stored table and not the last write buffer (verified over the 2.4G dongle). No USB read command is known.
 

@@ -2,20 +2,20 @@
 
 Goal: a complete Python API for every feature of the AULA F75 that the official software can change, on every connection the keyboard supports.
 
-The feature list comes from the official AULA web driver (see [docs/protocol.md](docs/protocol.md)). Each item is checked once it works and was verified on a real keyboard.
+The feature list comes from the official AULA web driver (see [docs/protocol.md](docs/protocol.md)). Each item is checked once it works and was verified on a real keyboard over at least one connection; the parts not verified yet are listed as open items under [Verification](#verification).
 
-**Connections:** USB and 2.4G can read and write everything. Bluetooth loses most frames of long replies, so over Bluetooth a full settings read is not practical; single 14-byte frames can be read (some only after many requests) and written. The *BLE* notes say what each feature can do over Bluetooth.
+**Connections:** 2.4G can read and write everything the library supports. USB reads and writes the settings, per-key colors and keymap, writes macros without a read-back, and refuses the color table. Bluetooth loses most frames of long replies, so over Bluetooth a full settings read is not practical; single 14-byte frames can be read (some only after many requests) and written. The *BLE* notes say what each feature can do over Bluetooth.
 
 ## Done
 
 - [x] Connect over USB, 2.4G dongle and Bluetooth, preferring them in this order
-- [x] Device UUID and battery level
+- [x] Battery level
 - [x] Settings block: read, write, verify, backup and restore across connections
 - [x] Light effect (14 effects, off, custom)
 - [x] macOS mode
 - [x] Partial writes of the first 14 bytes, so the settings above work over Bluetooth without a full read
-- [x] Examples for every public method
-- [x] Settings block, every field with a named, validated method (verified over 2.4G; the Bluetooth path uses the same writes, not yet tested there):
+- [x] Examples for every feature
+- [x] Settings block, every field with a named, validated method (verified over 2.4G; the Bluetooth path uses single-frame writes whose mechanism was checked over 2.4G, not tested over Bluetooth):
 
   | Feature | Offset | Values (from the driver) | Method | BLE |
   |---|---|---|---|---|
@@ -27,8 +27,8 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
   | Effect speed | 59 + 2k | 1–4 per effect (high nibble), color flag (low nibble: `7` built-in colors, `0` own color) | `set_effect_speed(effect, level)`, `set_effect_multicolor(effect, on)` | Write |
   | Typed model | — | `Settings` dataclass, parsed from and written back to the block | `settings()`, `set_settings(s)` | No (needs a full read) |
 
-  Finding: a write transfer can target a later frame on its own. Frame k sent alone as the last frame of a (k+1)-frame transfer (`04 (k+1) k 0E` + 14 bytes) updates only bytes 14k–14k+13, but only while the last transfer the keyboard received was a settings write (see the effect colors finding below). Over Bluetooth each setter reads and writes only the frame that holds its field (untested there); frames 1–3 and 6 arrive rarely, so some may take a minute. Over 2.4G the setters now write the whole block.
-- [x] Effect colors (verified over 2.4G; USB implemented from the driver, not verified):
+  Finding: a write transfer can target a later frame on its own. Frame k sent alone as the last frame of a (k+1)-frame transfer (`04 (k+1) k 0E` + 14 bytes) updates only bytes 14k–14k+13, but only while the last transfer the keyboard received was a settings write (see the effect colors finding below). Over Bluetooth each setter reads and writes only the frame that holds its field (untested there); frames 1–3 and 6 arrive rarely, so some may take a minute. It refuses after any non-settings write of the same session and checks the end marker of the stored block afterwards; a non-settings write left by an earlier session cannot be detected beforehand. Over 2.4G the setters now write the whole block.
+- [x] Effect colors (verified over 2.4G; refused over USB, where the driver's read offset is ambiguous):
 
   | Feature | Command | Method | BLE |
   |---|---|---|---|
@@ -87,19 +87,34 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
   | Item | Where |
   |---|---|
-  | Package layout: `import open_aula_f75_api as aula`, `pip install -e .` | `pyproject.toml` (project `open-aula-f75-api`, Python 3.10+, `hidapi` the only dependency), `open_aula_f75_api/__init__.py` (the former `aula.py`, one module: splitting it added nothing), `py.typed` |
+  | Package layout: `import open_aula_f75_api as aula`, `pip install -e .` | `pyproject.toml` (project `open-aula-f75-api`, Python 3.10+, `hidapi>=0.14` the only dependency), `open_aula_f75_api/__init__.py` (the former `aula.py`, one module: splitting it added nothing), `py.typed` |
   | Typed public API | Type hints on every public function and method; `Settings`, `EffectSettings` dataclasses; `Effect` (`IntEnum`) names the effect codes, and ints keep working |
   | Tests without a keyboard | `tests/fakehid.py`: fake 2.4G/Bluetooth and USB keyboards that answer reads from their memory, store writes and check every checksum. `tests/test_protocol.py`: framing and checksum, report id prefix, connection order, settings parse and apply, the bytes each setter changes (USB, 2.4G, and the one-frame Bluetooth writes), restore, color table layout, per-key planes, keymap encode/decode and layer frames, macro encode/decode and paged writes. `tests/test_device.py`: factory reset refusal and bytes, notification queueing, battery status |
   | GitHub Actions | `.github/workflows/ci.yml`: `ruff check .` and `pytest` on Python 3.10 and 3.13, Ubuntu (hidapi installs from its manylinux wheel) |
 
   Notes: the top-level `aula.py` was removed, not kept as a shim (the repository is private and pre-release); examples, tests and docs import the package. `requirements.txt` was replaced by `pyproject.toml`. Polling rate and sleep timer have no enums: their values are already plain Hz and seconds (`set_polling_rate(1000)`, `set_sleep_timer(300)`), so names would add nothing. `Settings` still reports ints.
 
-## 5. Package and quality
+## Verification
+
+- [ ] USB: per-key colors, keymap and macro writes on a keyboard (the commands come from the driver; macros have no USB read-back)
+- [ ] USB: the color table offset (the driver writes it at offset 7 and reads it 7 bytes off); refused until tested
+- [ ] Bluetooth: every setter, `restore()`, `fill()`, `reset_layer()` and macro writes on a keyboard (the single-frame mechanism was checked over 2.4G)
+- [ ] Macro playback: modes and delays (writes and read-back verified over 2.4G, no macro played)
+- [ ] Battery status byte: meaning of its values (`1` seen at 100 %)
+- [ ] Fn1 key types `7` and `8`: decode the keyboard functions
+- [ ] Knob: name it in `KEYS` or a separate table (position 344, `0x0700001D`)
+
+## Safety
+
+- [ ] Check the device model (UUID `3298534883533` or the HID product) before writes, so a different keyboard with the same IDs is not written
+- [ ] Refuse a keymap write that removes the last Fn key from layer 0 (Fn1 and Fn2 would become unreachable)
+
+## Release
 
 - [ ] Release on PyPI: ready, not published. `pyproject.toml` builds the package; there is no release workflow, and the repository has no license file yet, so the license must be chosen before a release.
 - Optional async API: not planned for now. Every transfer is a short blocking hidapi call (about 50 ms for a full read over 2.4G), so callers that need async can wrap the methods with `asyncio.to_thread()`.
 
-## 6. Compatibility
+## Compatibility
 
 - [ ] Windows: USB, 2.4G and Bluetooth
 - [ ] Linux: USB, 2.4G and Bluetooth (udev rules verified)
