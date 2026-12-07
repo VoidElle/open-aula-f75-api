@@ -277,10 +277,6 @@ The tests run without a keyboard, against fake HID devices that answer like the 
 | `AulaError: refusing to write layer 0 without a Fn key` | Layer 0 must keep a Fn key: put `"FN"` on another key first, then remap the old one |
 | `AulaError: USB transfer of command 0x.. failed` | hidapi could not reach the keyboard (unplugged, or held by another program). Reconnect the cable and retry. A read that gets no valid reply gives `could not read ...` instead |
 
-## Roadmap
-
-- [ROADMAP.md](ROADMAP.md): what is done and what is planned, feature by feature, toward an API that covers everything the official software can change.
-
 ## Protocol
 
 - [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block, color table, per-key color, keymap and macro table layouts, the key table, the light effect codes, and the Bluetooth frame-loss behavior.
