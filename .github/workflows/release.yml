@@ -1,0 +1,27 @@
+name: Release
+
+# Publishes to PyPI when a GitHub release is published, through Trusted Publishing (no token stored):
+# PyPI needs a (pending) publisher for this repository, workflow release.yml and environment pypi.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e . pytest ruff==0.17.6 build
+      - run: ruff check .
+      - run: pytest -q
+      - run: python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1
