@@ -27,18 +27,17 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
   | Effect speed | 59 + 2k | 1–4 per effect (high nibble), color flag (low nibble: `7` built-in colors, `0` own color) | `set_effect_speed(effect, level)`, `set_effect_multicolor(effect, on)` | Write |
   | Typed model | — | `Settings` dataclass, parsed from and written back to the block | `settings()`, `set_settings(s)` | No (needs a full read) |
 
-  Finding: a write transfer can target a later frame on its own. Frame k sent alone as the last frame of a (k+1)-frame transfer (`04 (k+1) k 0E` + 14 bytes) updates only bytes 14k–14k+13. Each setter reads and writes only the frame that holds its field, so all of them should work over Bluetooth without a full read (untested there); frames 1–3 and 6 arrive rarely over Bluetooth, so some may take a minute.
+  Finding: a write transfer can target a later frame on its own. Frame k sent alone as the last frame of a (k+1)-frame transfer (`04 (k+1) k 0E` + 14 bytes) updates only bytes 14k–14k+13, but only while the last transfer the keyboard received was a settings write (see the effect colors finding below). Over Bluetooth each setter reads and writes only the frame that holds its field (untested there); frames 1–3 and 6 arrive rarely, so some may take a minute. Over 2.4G the setters now write the whole block.
+- [x] Effect colors (verified over 2.4G; USB implemented from the driver, not verified):
 
-## 1. Effect colors
+  | Feature | Command | Method | BLE |
+  |---|---|---|---|
+  | Read the color table | USB `8A 00 00 01 00 80 02`, wireless `49 01 00 10` (35 frames, bytes 0–489) | `get_color_table()` | No |
+  | Write the color table | USB `0A 00 00 01 00 00 02` + 512 bytes, wireless cmd `09`, 512 bytes (37 frames) | `set_color_table(data)` | Write only |
+  | Own color of effects 1, 2, 4, 5, 7, 8, 10, 11, 12, 13 | table offset 21k | `get_effect_color(effect)`, `set_effect_color(effect, rgb)` | No (needs a full read) |
+  | Own color vs. built-in colors | low nibble of the speed byte: `0` own color, `7` built-in | `set_effect_multicolor(effect, on)` | Write |
 
-The color of each effect that supports one (effects 1, 2, 4, 5, 7, 8, 10, 11, 12, 13), stored in a separate 512-byte color table.
-
-- [ ] Read the color table (USB `8A`, wireless `49`, 35 frames)
-- [ ] Write the color table (USB `0A`, wireless cmd `09`)
-- [ ] `get_effect_color(effect)` / `set_effect_color(effect, rgb)`
-- [ ] Single color vs. built-in multicolor (the low nibble of the speed byte)
-
-BLE: write only (the full table cannot be read back).
+  Findings: the table holds 7 RGB presets per effect (red, green, blue, yellow, magenta, cyan, white), effect k at bytes 21k–21k+20. The driver's own color is the first preset, and it writes flag `0` to show it. The keyboard's own shortcuts stored flags `4` and `6`, so flags 0–6 probably pick one of the 7 presets (not checked visually). A one-frame cmd `09` write does **not** keep the other bytes: the keyboard stored a table made of the settings block, zeros and the frame sent, so color writes always send the whole table. After a color table write, a one-frame settings write stored a stale settings block (the same one each time) instead of patching the current one. A settings read in between did not help; a full settings write did. So the 2.4G setters now write whole blocks, and over Bluetooth the setters should not follow a color table write until a full settings write (`restore()`).
 
 ## 2. Per-key RGB
 

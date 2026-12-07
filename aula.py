@@ -5,13 +5,17 @@ USB  (0x258A:0x010C, "kb_by_v2_wired"):    feature report 6, 519-byte payload = 
 2.4G (0x3554:0xFA09, "kb_by_v2_wireless"): same framing as BLE below, without frame loss.
 BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, index, len, 14 data, checksum],
      checksum = (0x13 + sum(bytes[0:18])) % 256. The firmware drops most frames of long replies over BLE,
-     so full reads are not supported over BLE. Frame k of a write can be sent alone as the last frame of a
-     (k+1)-frame transfer: it updates only bytes 14k..14k+13, so single fields are changed by reading and
-     writing just the frames that hold them.
+     so full reads are not supported over BLE. Frame k of a settings write can be sent alone as the last frame
+     of a (k+1)-frame transfer: it updates only bytes 14k..14k+13, so over BLE single fields are changed by
+     reading and writing just the frames that hold them. This works only while the last transfer the keyboard
+     received was a settings write: after a color table write it stores a stale settings block instead.
 
 Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=low_latency(3/1)
 [9:11]=light_mode [14]=connection (0 USB, 1 2.4G, 2 BLE) [15]=win_lock [24]=sleep_level [58+2k]=bright,speed of light mode k+1 (34 modes),
 [126:128]=0x5A 0xA5.
+
+Color table (512 bytes): 7 RGB presets (red, green, blue, yellow, magenta, cyan, white) per effect, effect k at
+[21k:21k+21]; the first preset is the effect's own color. Wireless reads return only the first 490 bytes.
 """
 import ctypes
 import sys
@@ -50,6 +54,9 @@ POLLING_RATES = {250: 1, 500: 2, 1000: 3}  # Hz -> settings byte 1
 # seconds (0 = never) -> settings byte 24, the driver's list
 SLEEP_TIMES = {30: 1, 60: 2, 90: 3, 120: 4, 180: 6, 300: 10, 600: 20, 900: 30, 1200: 40, 1800: 60, 3600: 120, 0: 0}
 LEVELS = (1, 2, 3, 4)  # effect brightness and speed in the official driver
+COLOR_EFFECTS = (1, 2, 4, 5, 7, 8, 10, 11, 12, 13)  # effects with their own color in the driver
+# Bytes 490-511 of the color table, which wireless reads do not return: the driver always writes these.
+COLOR_TABLE_TAIL = [0] * 16 + [0x5A, 0xA5, 0, 0, 0, 0]
 
 
 def _check(value, allowed, what):
@@ -63,6 +70,13 @@ def _effect_offset(code):
     if code not in EFFECTS or code in (0, 277):
         raise ValueError(f"effect {code} has no brightness or speed; valid codes: {sorted(set(EFFECTS) - {0, 277})}")
     return 58 + 2 * (code - 1)
+
+
+def _color_offset(code):
+    """Offset of an effect's own color in the color table (the driver's offset_color minus the USB header)."""
+    if code not in COLOR_EFFECTS:
+        raise ValueError(f"effect {code} has no color of its own; valid codes: {list(COLOR_EFFECTS)}")
+    return 21 * code
 
 
 @dataclass
@@ -228,6 +242,27 @@ class _Device:
         o = _effect_offset(effect) + 1
         self._patch([o // 14], lambda d: d.__setitem__(o, d[o] & 0xF0 | (7 if on else 0)))
 
+    def _color_table(self):
+        data = self.get_color_table()
+        if not data:
+            raise AulaError("could not read the color table")
+        return data
+
+    def get_effect_color(self, effect):
+        """(r, g, b) of an effect's own color, shown when set_effect_multicolor(effect, False). Not over Bluetooth."""
+        o = _color_offset(effect)
+        return tuple(self._color_table()[o : o + 3])
+
+    def set_effect_color(self, effect, rgb):
+        """Set an effect's own color; it shows once set_effect_multicolor(effect, False). Not over Bluetooth."""
+        o = _color_offset(effect)
+        if len(rgb) != 3 or not all(isinstance(c, int) and 0 <= c <= 255 for c in rgb):
+            raise ValueError(f"invalid color {rgb!r}; expected (r, g, b) with values 0-255")
+        data = self._color_table()
+        data[o : o + 3] = rgb
+        if not self.set_color_table(data):
+            raise AulaError("write failed or read-back differs")
+
     def set_light_effect(self, code):
         if code not in EFFECTS:
             raise ValueError(f"effect {code} is not supported on the F75; valid codes: {sorted(EFFECTS)}")
@@ -276,6 +311,17 @@ class Usb(_Device):
         self._xfer([4, 0, 0, 1, 0, 128], data)
         time.sleep(0.1)  # the official driver waits 100 ms after a write
         return self.get_basic() == data
+
+    def get_color_table(self):
+        # not verified: the driver reads the table at offset 0 of this reply, although its other USB reads skip a 7-byte header
+        return self._xfer([138, 0, 0, 1, 0, 128, 2])[7:519]
+
+    def set_color_table(self, data):
+        if len(data) != 512:
+            raise ValueError("a color table read over USB has 512 bytes")
+        self._xfer([10, 0, 0, 1, 0, 0, 2], data)
+        time.sleep(0.1)
+        return self.get_color_table() == list(data)
 
 
 class Ble(_Device):
@@ -329,6 +375,16 @@ class Ble(_Device):
         # The firmware drops most frames of long replies over BLE: a full read can take minutes.
         raise AulaError("full settings reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
+    def get_color_table(self):
+        raise AulaError("color table reads are not supported over Bluetooth; use USB or the 2.4G dongle")
+
+    def set_color_table(self, data):
+        """Write a color table (512 bytes, or the 490 a wireless read returns). Write only over Bluetooth."""
+        if len(data) not in (490, 512):
+            raise ValueError("a color table has 512 bytes (490 when read over 2.4G)")
+        # Always the whole table, like the driver: the keyboard does not keep the bytes a shorter transfer leaves out.
+        return self._send_frames(9, list(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else list(data))
+
     def _send_frames(self, cmd, data, first=0):
         """Write in 14-byte chunks; the keyboard echoes each frame as ack (driver's send_batch).
         With `first`, the chunks are frames first, first+1, ... of a transfer that ends with them:
@@ -377,7 +433,8 @@ class Ble(_Device):
     def _patch(self, frames, change):
         # Frame k sent alone, as the last frame of a (k+1)-frame transfer, updates only bytes 14k..14k+13,
         # so only the frames that hold the field are read and written. Over Bluetooth frames 1-3 and 6
-        # arrive rarely, so reading them can take a minute.
+        # arrive rarely, so reading them can take a minute. shortcut: after a color table write the keyboard
+        # stores a stale settings block instead; a full settings write (restore()) makes this safe again.
         got = self._read_frames(frames)
         data = [None] * 140
         for k in frames:
@@ -399,9 +456,25 @@ class Dongle(Ble):
     name = "2.4G"
     CONNECTION = 1
 
+    # Full reads are fast here, so write whole blocks: one-frame writes depend on the last transfer received.
+    _patch = _Device._patch
+    _write_head = _Device._write_head
+
     def get_basic(self, timeout=5):
         got = self._frames([68, 1, 0, 16], 68, 10, timeout)
         return [b for i in range(10) for b in got[i]][:128] if len(got) == 10 else None
+
+    def get_color_table(self, timeout=5):
+        got = self._frames([73, 1, 0, 16], 73, 35, timeout)
+        while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
+            pass
+        return [b for i in range(35) for b in got[i]] if len(got) == 35 else None
+
+    def set_color_table(self, data):
+        if not super().set_color_table(data):
+            return False
+        time.sleep(0.3)
+        return self.get_color_table() == list(data[:490])
 
 
 def connect():
