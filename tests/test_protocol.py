@@ -2,6 +2,8 @@
 
 Run: .venv/bin/python -m pytest
 """
+import copy
+
 import pytest
 from fakehid import FakeHid, FakeUsb, FakeWireless, frame, settings_block
 
@@ -380,3 +382,94 @@ def test_assign_macro(make):
 def test_effect_enum_matches_effects():
     assert {e.value for e in aula.Effect} == set(aula.EFFECTS)
     assert aula.Effect.RAINBOW == 3 and aula.EFFECTS[aula.Effect.RAINBOW] == "rainbow"
+
+
+# Safety: model check and the Fn key of layer 0
+
+F75_D = list((3298534884188).to_bytes(6, "big"))  # the driver's AULA_F75_D: same USB IDs, another UUID
+
+WRITES = [
+    lambda kb: kb.set_mac_mode(True), lambda kb: kb.restore(settings_block()),
+    lambda kb: kb.set_effect_color(1, (1, 2, 3)), lambda kb: kb.fill((1, 2, 3)), lambda kb: kb.remap(2, "A", "B"),
+    lambda kb: kb.reset_layer(0), lambda kb: kb.set_macros([]), lambda kb: kb.assign_macro(1, "A", 0),
+    lambda kb: kb.set_keymap(1, [0] * 504), lambda kb: kb.factory_reset(0, confirm=True),
+]
+
+
+def sent(kb, cmd=None):
+    """The write requests sent (feature reports over USB, frames over wireless), optionally only those of `cmd`."""
+    if isinstance(kb, aula.Usb):
+        return [f[1:] for f in kb.h.features if not f[1] & 0x80 and cmd in (None, f[1])]
+    return [w[1:] for w in kb.h.writes if w[1] in (1, 2, 3, 4, 6, 9) and cmd in (None, w[1])]
+
+
+def uuid_reads(kb):
+    return sum(f[1] == 0x82 for f in kb.h.features) if isinstance(kb, aula.Usb) else len(kb.h.frames(5))
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_uuid_is_checked_once_before_the_first_write(make):
+    kb = make()
+    assert kb.uuid() == aula.F75_UUID and uuid_reads(kb) == 1
+    kb.settings()
+    assert uuid_reads(kb) == 1  # reads do not check it
+    kb.set_mac_mode(True)
+    kb.set_win_lock(True)
+    assert uuid_reads(kb) == 2 and kb.h.mem["settings"][0] == 1
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+@pytest.mark.parametrize("write", WRITES)
+def test_another_model_is_never_written(make, write):
+    kb = make()
+    kb.h.mem["uuid"] = F75_D
+    mem = copy.deepcopy(kb.h.mem)
+    with pytest.raises(aula.AulaError, match="not an AULA F75"):
+        write(kb)
+    assert not sent(kb) and kb.h.mem == mem
+    assert kb.settings().polling_rate == 1000 and kb.keymap(0) and kb.macros() == []  # reads still work
+
+
+def test_no_uuid_answer_means_no_write():
+    kb = aula.Dongle(FakeWireless(online=False))  # the hello/UUID frame never comes
+    with pytest.raises(aula.AulaError, match="not an AULA F75"):
+        kb.set_mac_mode(True)
+    assert not sent(kb)
+
+
+@pytest.mark.parametrize("make", [usb, dongle])
+def test_model_check_opt_out(make, monkeypatch):
+    kb = type(make())(make().h, check_model=False)
+    kb.h.mem["uuid"] = F75_D
+    kb.set_mac_mode(True)
+    assert kb.h.mem["settings"][0] == 1 and uuid_reads(kb) == 0
+    fake = FakeWireless()
+    monkeypatch.setattr(aula, "_open", lambda vid, pid, page: fake if pid == aula.Dongle.PID else None)
+    assert aula.connect(check_model=False)._model_ok and not aula.connect()._model_ok
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_layer_0_keeps_a_fn_key(make):
+    kb = make()
+    for layer in aula.LAYERS:
+        kb.h.mem["keymap"][layer] = aula._keymap_bytes(0)  # the factory layer 0: one Fn key, at FN
+    with pytest.raises(aula.AulaError, match="Fn key"):
+        kb.remap(0, "FN", "A")
+    with pytest.raises(aula.AulaError, match="Fn key"):
+        kb.assign_macro(0, "FN", 0)
+    no_fn = aula._keymap_bytes(0)
+    no_fn[212:216] = [0] * 4  # FN (position 220) cleared
+    for table in ([0] * 504, [0] * 512, no_fn):
+        with pytest.raises(aula.AulaError, match="Fn key"):
+            kb.set_keymap(0, table)
+    assert not sent(kb, 1 if not isinstance(kb, aula.Usb) else 3) and kb.keymap(0)["FN"] == "FN"
+    for layer in (1, 2):  # the other layers may lose it
+        kb.remap(layer, "FN", "A")
+        assert kb.keymap(layer)["FN"] == "A"
+    kb.remap(0, "RCTRL", "FN1")  # with a second Fn key, the first one can go
+    kb.remap(0, "FN", "A")
+    assert kb.keymap(0)["FN"] == "A" and kb.keymap(0)["RCTRL"] == "FN1"
+    with pytest.raises(aula.AulaError, match="Fn key"):
+        kb.remap(0, "RCTRL", "B")
+    kb.reset_layer(0)
+    assert kb.keymap(0)["FN"] == "FN"

@@ -20,7 +20,7 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 
 | Command | Header | Answer at offset 7 |
 |---|---|---|
-| Read UUID | `82 01 00 01 00 06 00` | 6 bytes, big endian |
+| Read UUID | `82 01 00 01 00 06 00` | 6 bytes, big endian (from the driver's code; not yet read on the keyboard over USB) |
 | Read battery | `87 00 00 01 00 02 00` | level (%), status (see [Battery](#battery)) |
 | Read settings | `84 00 00 01 00 80` | 128-byte settings block |
 | Write settings | `04 00 00 01 00 80` + block at offset 7 | — |
@@ -52,7 +52,7 @@ checksum = (0x13 + sum(bytes[0:18])) % 256
 
 | Command | Request | Reply frames |
 |---|---|---|
-| UUID | `05 01 00 00` | 1 |
+| UUID | `05 01 00 00` | 1 (data bytes 0–5: the UUID, big endian) |
 | Battery | `4A 00 00 00` | 1 (level, status) |
 | Read settings | `44 01 00 10` | 10 |
 | Write settings | cmd `04`, 128 bytes | echo per frame |

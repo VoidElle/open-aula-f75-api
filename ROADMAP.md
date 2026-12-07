@@ -94,6 +94,13 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
   Notes: the top-level `aula.py` was removed, not kept as a shim (the repository is private and pre-release); examples, tests and docs import the package. `requirements.txt` was replaced by `pyproject.toml`. Polling rate and sleep timer have no enums: their values are already plain Hz and seconds (`set_polling_rate(1000)`, `set_sleep_timer(300)`), so names would add nothing. `Settings` still reports ints.
 
+- [x] Safety (tested only against the fake devices in `tests/fakehid.py`, not on a keyboard):
+
+  | Item | What the library does |
+  |---|---|
+  | Check the device model before writes, so a different keyboard with the same IDs is not written | `kb.uuid()` reads the device UUID: wireless `05 01 00 00`, data bytes 0–5 of the one reply frame; USB `82 01 00 01 00 06 00`, 6 bytes at offset 7 of the reply; big endian, as the driver decodes both. Before the first write of a session (every low-level `set_*` write, so every setter, and `factory_reset()`), the library reads it once and raises `AulaError`, sending nothing, unless it is `F75_UUID` (`3298534883533`). A wireless keyboard that does not answer is refused too. Reads are not checked. `connect(check_model=False)`, or `Usb`/`Dongle`/`Ble(h, check_model=False)`, skips the check, for other F75 variants such as the driver's `AULA_F75_D` (same USB IDs, UUID `3298534884188`) |
+  | Refuse a keymap write that removes the last Fn key from layer 0 (Fn1 and Fn2 would become unreachable) | The shared keymap write path (`set_keymap()`, so `remap()`, `assign_macro()` and `reset_layer()` too) raises `AulaError` before sending anything if no key of layer 0 has a value of type `0x0D` (`"FN"` = `0x0D000000`, `"FN1"` = `0x0D010000`, or any other value of that type: the driver has no Fn2 key value). Layers 1 and 2 are not checked |
+
 ## Verification
 
 - [x] USB: reply format (a read echoes the 7-byte header, then only the bytes asked for; writes get no echo), settings, per-key colors, keymap and color table reads match the 2.4G reads byte for byte; settings, per-key, keymap (Fn2) and effect color writes read back and restored; `backup_restore.py` backup and restore
@@ -106,11 +113,7 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 - [ ] Battery status byte: meaning of the bits other than bit 4 (cable plugged in)
 - [ ] Fn1 key types `7` and `8`: decode the keyboard functions
 - [ ] Knob: name it in `KEYS` or a separate table (position 344, `0x0700001D`)
-
-## Safety
-
-- [ ] Check the device model (UUID `3298534883533` or the HID product) before writes, so a different keyboard with the same IDs is not written
-- [ ] Refuse a keymap write that removes the last Fn key from layer 0 (Fn1 and Fn2 would become unreachable)
+- [ ] UUID check on the keyboard: `uuid()` returns `3298534883533` over USB, 2.4G and Bluetooth, and a write works after it. The value was read over Bluetooth; the USB reply format (header echo, then 6 bytes big endian at offset 7) and the 2.4G frame layout come from the driver's code only
 
 ## Release
 

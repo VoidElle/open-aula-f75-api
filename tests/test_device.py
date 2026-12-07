@@ -17,11 +17,11 @@ def test_factory_reset_refuses_without_confirm():
 
 
 def test_factory_reset_bytes():
-    usb = aula.Usb(FakeHid())
+    usb = aula.Usb(FakeHid(), check_model=False)  # bytes only: the model check is tested in test_protocol.py
     assert usb.factory_reset(0, confirm=True)
     assert len(usb.h.features) == 1 and len(usb.h.features[0]) == 520
     assert usb.h.features[0][:8] == [6, 0x11, 0, 0, 1, 0, 1, 0] and not any(usb.h.features[0][8:])
-    dongle = aula.Dongle(FakeHid([frame(6, 1, 0, 0)]))
+    dongle = aula.Dongle(FakeHid([frame(6, 1, 0, 0)]), check_model=False)
     assert dongle.factory_reset(0, confirm=True)
     assert dongle.h.writes == [[0x13] + frame(6, 1, 0, 0)]
     for mode in (1, 256):  # the driver only sends mode 0

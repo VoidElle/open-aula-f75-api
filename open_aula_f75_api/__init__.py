@@ -26,12 +26,15 @@ has its color at [p-8], [126+p-8], [252+p-8].
 
 Keymap (3 layers: 0 default, 1 Fn1, 2 Fn2): 4 bytes per key, big endian, the key with keymap position p at [p-8].
 Reads return 504 bytes; writes send 512, ending with 0x5A 0xA5. Wireless writes carry the layer in the high nibble
-of each frame's length byte.
+of each frame's length byte. A layer 0 write must keep a Fn key (type 0x0D), or layers 1 and 2 become unreachable.
 
 Macro table: a header of [offset, length] per macro (16-bit little endian, offsets from the table start), then each
 macro as [name length, UTF-8 name, 4 bytes per event]; macro k of the table is slot k. Written in 512-byte pages
 (wireless cmd 0x03 with the page in the high nibble of the length byte; USB cmd 0x05, the page in header byte 4);
 read with wireless cmd 0x43 (page in the length byte's high nibble) or USB cmd 0x85 (page in header byte 4).
+
+Device UUID (6 bytes, big endian): wireless cmd 0x05 (one frame, data bytes 0-5), USB cmd 0x82 (offset 7 of the reply).
+Before the first write of a session the library reads it and refuses to write unless it is F75_UUID.
 """
 import ctypes
 import sys
@@ -95,6 +98,9 @@ Rgb = tuple[int, int, int]
 MacroEvent = tuple[str, str, int]  # (key, "down" or "up", delay in ms)
 Macro = tuple[str, list[MacroEvent]]  # (name, events)
 
+
+# The F75's UUID in the driver (read over Bluetooth); the driver's AULA_F75_D shares the USB IDs with 3298534884188.
+F75_UUID = 3298534883533
 
 POLLING_RATES = {250: 1, 500: 2, 1000: 3}  # Hz -> settings byte 1
 # seconds (0 = never) -> settings byte 24, the driver's list
@@ -306,9 +312,12 @@ def _keymap_bytes(layer):
     return data
 
 
-def _keymap_data(data):
+def _keymap_data(layer, data):
     if len(data) not in (504, 512):
         raise ValueError("a keymap layer has 504 bytes (512 with the end marker)")
+    # Fn (type 0x0D) on layer 0 is the only way to reach layers 1 and 2 and the keyboard's own Fn shortcuts.
+    if layer == 0 and not any(data[i] == 0x0D for i in range(0, 504, 4)):
+        raise AulaError("refusing to write layer 0 without a Fn key: layers 1 and 2 would become unreachable")
     return list(data[:504]) + KEYMAP_TAIL
 
 
@@ -411,11 +420,23 @@ _D = TypeVar("_D", bound="_Device")
 
 
 class _Device:
-    """Shared high-level API. Subclasses provide battery_status(), head(), get_basic(), set_basic() and
+    """Shared high-level API. Subclasses provide uuid(), battery_status(), head(), get_basic(), set_basic() and
     _factory_reset()."""
+
+    def __init__(self, h: hid.device, check_model: bool = True) -> None:
+        self.h = h
+        self._model_ok = not check_model  # the UUID is read once, before the first write
 
     def close(self) -> None:
         self.h.close()
+
+    def _check_model(self):
+        if not self._model_ok:
+            uuid = self.uuid()
+            if uuid != F75_UUID:
+                raise AulaError(f"device UUID {uuid} is not an AULA F75 ({F75_UUID}); refusing to write. "
+                                "Pass check_model=False to connect() to write anyway")
+            self._model_ok = True
 
     def __enter__(self: _D) -> _D:
         return self
@@ -454,7 +475,9 @@ class _Device:
         only value the driver sends. Not tested on a keyboard; over USB no answer is read, so it is not verified."""
         if confirm is not True:
             raise AulaError("factory_reset() erases the keyboard's configuration; pass confirm=True to do it")
-        return self._factory_reset(_check(mode, (0,), "reset mode"))
+        _check(mode, (0,), "reset mode")
+        self._check_model()
+        return self._factory_reset(mode)
 
     def update(self, change: Callable[[list[int]], object]) -> None:
         """Read the settings block, apply `change(data)` in place, write it back and verify it."""
@@ -639,10 +662,9 @@ class Usb(_Device):
     name = "USB"
     CONNECTION = 0  # settings byte 14
 
-    def __init__(self, h: hid.device) -> None:
-        self.h = h
-
     def _xfer(self, head, data=()):
+        if not head[0] & 0x80:
+            self._check_model()
         p = [0] * self.LEN
         p[: len(head)] = head
         p[7 : 7 + len(data)] = data
@@ -655,6 +677,10 @@ class Usb(_Device):
         if not r or len(r) < 8 + n or r[0] != self.REPORT_ID or list(r[1:8]) != p[:7]:
             raise AulaError(f"no valid USB reply to command 0x{head[0]:02X}")
         return list(r[1:])
+
+    def uuid(self) -> int:
+        """The device UUID (F75_UUID on the F75): cmd 0x82, 6 bytes big endian at offset 7, as the driver reads it."""
+        return int.from_bytes(bytes(self._xfer([130, 1, 0, 1, 0, 6, 0])[7:13]), "big")
 
     def battery_status(self) -> tuple[int | None, int | None]:
         """(battery level in %, status byte)."""
@@ -708,7 +734,7 @@ class Usb(_Device):
         return self._xfer([131, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1])[7:511]
 
     def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
-        data = _keymap_data(data)
+        data = _keymap_data(layer, data)
         self._xfer([3, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1], data)
         time.sleep(0.1)
         return self.get_keymap(layer) == data[:504]
@@ -739,8 +765,8 @@ class Ble(_Device):
     # merges the frames of many replies and takes from seconds to minutes.
     TIMEOUT = 600
 
-    def __init__(self, h: hid.device) -> None:
-        self.h = h
+    def __init__(self, h: hid.device, check_model: bool = True) -> None:
+        super().__init__(h, check_model)
         self._notes = deque(maxlen=64)  # unsolicited 0x0A frames seen by any read, for notification()
 
     def _packet(self, head):
@@ -779,6 +805,11 @@ class Ble(_Device):
         while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
             pass
         return got
+
+    def uuid(self, timeout: float = 5) -> int | None:
+        """The device UUID (F75_UUID on the F75), or None if the keyboard does not answer: cmd 0x05, one frame."""
+        got = self._frames([5, 1, 0, 0], 5, 1, timeout)
+        return int.from_bytes(bytes(got[0][:6]), "big") if got else None
 
     def battery_status(self) -> tuple[int | None, int | None]:
         """(battery level in %, status byte), or (None, None) if the keyboard does not answer."""
@@ -862,7 +893,7 @@ class Ble(_Device):
 
     def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
         """Write a keymap layer (504 bytes, or 512 with the end marker) and read it back."""
-        if not self._send_frames(1, _keymap_data(data), flag=_check(layer, LAYERS, "layer")):
+        if not self._send_frames(1, _keymap_data(layer, data), flag=_check(layer, LAYERS, "layer")):
             return False
         time.sleep(0.3)
         return self.get_keymap(layer) == list(data[:504])
@@ -889,6 +920,7 @@ class Ble(_Device):
     def _send_frames(self, cmd, data, flag=0):
         """Write in 14-byte chunks; the keyboard echoes each frame as ack (driver's send_batch).
         `flag` goes in the high nibble of the length byte (the layer or the macro page)."""
+        self._check_model()
         chunks = [data[i : i + 14] for i in range(0, len(data), 14)]
         for idx, chunk in enumerate(chunks):
             p = self._packet([cmd, len(chunks), idx, len(chunk) | flag << 4] + list(chunk))
@@ -918,15 +950,16 @@ class Dongle(Ble):
     TIMEOUT = 5
 
 
-def connect() -> "Usb | Dongle | Ble":
-    """Open the keyboard over USB, then the 2.4G dongle, then Bluetooth."""
+def connect(check_model: bool = True) -> "Usb | Dongle | Ble":
+    """Open the keyboard over USB, then the 2.4G dongle, then Bluetooth. Before the first write, the device UUID is
+    checked against F75_UUID; check_model=False skips that check (for other F75 variants, at your own risk)."""
     for cls in (Usb, Dongle, Ble):
         h = _open(cls.VID, cls.PID, cls.USAGE_PAGE)
         if not h:
             continue
-        kb = cls(h)
+        kb = cls(h, check_model)
         # the dongle stays plugged in when the keyboard is off or on another connection
-        if cls is Dongle and not kb._frames([5, 1, 0, 0], 5, 1, 1):
+        if cls is Dongle and kb.uuid(1) is None:
             kb.close()
             continue
         return kb

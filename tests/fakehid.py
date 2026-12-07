@@ -53,6 +53,7 @@ def memory():
         "planes": [i % 256 for i in range(378)],
         "keymap": [[(i + layer) % 256 for i in range(504)] for layer in range(3)],
         "macros": [0] * 512 * 16,
+        "uuid": list((3298534883533).to_bytes(6, "big")),  # the F75
     }
 
 
@@ -67,7 +68,7 @@ class FakeWireless(FakeHid):
     frame i only in one reply of four, so a read completes only by re-asking and merging replies."""
 
     READS = {0x44: ("settings", 10), 0x49: ("colors", 35), 0x42: ("planes", 27), 0x41: ("keymap", 36),
-             0x43: ("macros", 37), 0x4A: ("battery", 1), 0x05: ("hello", 1)}
+             0x43: ("macros", 37), 0x4A: ("battery", 1), 0x05: ("uuid", 1)}
     WRITES = {4: "settings", 9: "colors", 2: "planes", 1: "keymap", 3: "macros"}
 
     def __init__(self, prefix=False, online=True, buffer=None, drop=False):
@@ -93,7 +94,7 @@ class FakeWireless(FakeHid):
         cmd, total, idx, length = p[:4]
         if cmd in self.READS:
             name, n = self.READS[cmd]
-            if name == "hello" and not self.online:
+            if name == "uuid" and not self.online:
                 return
             region, base = self._region(name, length >> 4)
             self.asks += 1
@@ -137,7 +138,7 @@ class FakeUsb(FakeHid):
         p, m = data[1:], self.mem
         reads = {0x84: lambda: m["settings"], 0x8A: lambda: m["colors"], 0x86: lambda: m["planes"],
                  0x83: lambda: m["keymap"][p[1]], 0x85: lambda: m["macros"][512 * p[4] : 512 * p[4] + 512],
-                 0x87: lambda: [100, 1]}
+                 0x87: lambda: [100, 1], 0x82: lambda: m["uuid"]}
         writes = {0x04: ("settings", 128), 0x0A: ("colors", 512), 0x06: ("planes", 378)}
         if p[0] in reads:
             n = min(p[5] | p[6] << 8, 512)
