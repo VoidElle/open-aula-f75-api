@@ -3,7 +3,7 @@
 Run: .venv/bin/python -m pytest
 """
 import pytest
-from fakehid import FakeHid, frame
+from fakehid import FakeHid, FakeWireless, frame
 
 import open_aula_f75_api as aula
 
@@ -61,3 +61,10 @@ def test_usb_refuses_short_or_mismatched_replies(reply):
         kb.battery_status()
     with pytest.raises(aula.AulaError):
         kb.info()
+
+
+@pytest.mark.parametrize("status, cable", [(1, False), (0x10, True), (0x11, True), (None, None)])
+def test_info_cable_bit(monkeypatch, status, cable):
+    kb = aula.Dongle(FakeWireless())
+    monkeypatch.setattr(kb, "battery_status", lambda: (100, status))
+    assert kb.info()["cable"] is cable

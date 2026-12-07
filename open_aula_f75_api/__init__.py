@@ -419,7 +419,7 @@ class _Device:
         self.close()
 
     def info(self) -> dict:
-        """Fast status: connection, battery, mac mode, polling rate, low latency and light effect."""
+        """Fast status: connection, battery, cable plugged in, mac mode, polling rate, low latency and light effect."""
         h = self.head()
         if h is None:
             raise AulaError("could not read settings")
@@ -428,6 +428,7 @@ class _Device:
             "connection": self.name,
             "battery": level,
             "battery_status": status,
+            "cable": None if status is None else bool(status & 0x10),  # bit 4: USB cable plugged in, on any connection
             "mac_mode": h[0] == 1,
             "polling_rate": {v: k for k, v in POLLING_RATES.items()}.get(h[1]),
             "low_latency": h[3] == 3,

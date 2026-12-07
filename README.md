@@ -26,7 +26,7 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 
 ## What works
 
-- **Info:** connection type, battery level and status byte, macOS mode, polling rate, low latency, current light effect.
+- **Info:** connection type, battery level and status byte, whether the USB cable is plugged in, macOS mode, polling rate, low latency, current light effect.
 - **Notifications:** the unsolicited frames the 2.4G dongle and Bluetooth send (keyboard online or offline, battery), read one at a time with a timeout.
 - **Factory reset:** the driver's reset command, refused unless called with `confirm=True` (never tested on a keyboard).
 - **Light effect:** the 14 effects the official driver offers, plus off and custom (`aula.EFFECTS`).
@@ -67,7 +67,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 - **Macro reads work over the 2.4G dongle only.** The read command (`43`) is not used by the driver; it was found by testing. Over USB no read command is known and `set_macros()` cannot verify its write; over Bluetooth long replies lose frames. Macro writes over USB are implemented from the driver and not verified; over Bluetooth a macro write was verified on the keyboard with a slow full read, outside the library.
 - **Macro playback was not verified.** The writes, the read-back and the macro keys were checked, but no macro was played, so the playback modes and delays come from the driver only.
 - **The F75 knob has no entry in `aula.KEYS`.** It has no light; its keymap position is 344 (value `0x0700001D`), which `get_keymap()` and `set_keymap()` can change as raw bytes.
-- **The battery status byte is not decoded.** The driver stores it but never shows it; the test keyboard reported `1` at 100 % over 2.4G. Probably charging or full, not verified.
+- **The battery status byte is only partly decoded.** Bit 4 (`0x10`) is set while the USB cable is plugged in, over USB and Bluetooth, and clear without it (`info()["cable"]`). The other bits are not known: bit 0 was set at 100 % without the cable, and once with it. Over USB the level reads `0`.
 - **`factory_reset()` was never run.** The bytes come from the driver and were checked against a fake device only; the driver only uses mode `0` and does not say what the reset clears. Expect to lose the whole configuration, and take a backup first.
 - **The online/offline notification was not observed.** It comes from the driver; on the dongle only a battery notification was seen (after the first request of a session). Notifications that arrive during another read are queued, not lost. USB has none.
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
@@ -112,9 +112,10 @@ sudo udevadm control --reload-rules
 ```
 
 ```
-connection     USB
+connection     2.4G
 battery        100
 battery_status 1
+cable          False
 mac_mode       False
 polling_rate   1000
 low_latency    False
@@ -136,7 +137,7 @@ Back up over USB or the 2.4G dongle (Bluetooth cannot read the blocks). The file
 import open_aula_f75_api as aula
 
 with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
-    print(kb.info())                # {'connection': '2.4G', 'battery': 100, 'battery_status': 1, ...}
+    print(kb.info())                # {'connection': '2.4G', 'battery': 100, 'battery_status': 1, 'cable': False, ...}
     kb.set_light_effect(aula.Effect.RAINBOW)  # or its code, 3: see aula.EFFECTS
     kb.set_mac_mode(True)
     kb.set_sleep_timer(600)         # seconds, see aula.SLEEP_TIMES
@@ -200,7 +201,7 @@ Members of the `open_aula_f75_api` package, imported as `aula` in these examples
 | `kb.restore(data)` | Writes back a block returned by `get_basic()`, also one saved over another connection. Over Bluetooth only the first 14 bytes are read back |
 | `kb.set_basic(data)` | Low-level write; raises `AulaError` for a block that fails `valid()`; returns `True` if the read-back matches (the whole block over USB and 2.4G, the first 14 bytes over Bluetooth) |
 | `kb.battery()`, `kb.head()` | Battery level in %, first 14 bytes of the settings block |
-| `kb.battery_status()` | `(level, status)`: battery level in % and the raw status byte (not decoded; `1` seen at 100 %). `(None, None)` if a wireless keyboard does not answer |
+| `kb.battery_status()` | `(level, status)`: battery level in % and the raw status byte (bit 4 `0x10` = USB cable plugged in; the rest not decoded). `(None, None)` if a wireless keyboard does not answer |
 | `kb.notification(timeout=1.0)` | Next unsolicited notification over 2.4G or Bluetooth: `{"type": "online", "online": bool}`, `{"type": "battery", "level": 100, "status": 1}` or `{"type": n, "data": [...]}`; `None` after `timeout` seconds. Raises `AulaError` over USB |
 | `kb.factory_reset(mode=0, confirm=False)` | **Factory reset.** Raises `AulaError` unless `confirm=True`. `mode` must be `0`, the only value the driver sends (`ValueError` otherwise). Never tested on a keyboard; returns `True` when the keyboard answers (USB: always, no answer is read) |
 | `EFFECTS` | Light effect codes supported by the F75, with names |
