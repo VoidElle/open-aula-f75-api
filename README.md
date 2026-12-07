@@ -26,9 +26,10 @@ The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The prot
 
 ## What works
 
-- **Info:** connection type, battery level, macOS mode, polling level, current light effect.
+- **Info:** connection type, battery level, macOS mode, polling rate, low latency, current light effect.
 - **Light effect:** the 14 effects the official driver offers, plus off and custom (`aula.EFFECTS`).
 - **macOS mode:** the macOS key layout, on or off.
+- **Settings:** polling rate, low latency, Win key lock, sleep timer, and brightness, speed and built-in colors of each effect, with the values the official driver allows. `settings()` returns them all as a typed `Settings` object.
 - **Backup and restore:** the full 128-byte settings block, saved as JSON.
 
 Every write is verified by reading the settings back. `connect()` picks USB first, then the 2.4G dongle, then Bluetooth.
@@ -40,7 +41,7 @@ Every write is verified by reading the settings back. `connect()` picks USB firs
 | Connection | VID:PID | Name | Status |
 |---|---|---|---|
 | USB | `0x258A:0x010C` | Gaming Keyboard | Reads and writes OK, about 20 ms per transfer |
-| Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Info, light effect and macOS mode OK; no full settings reads (see [Limitations](#limitations-read-this-first)) |
+| Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Info, light effect and macOS mode OK; the other setters use the single-frame writes verified on 2.4G, not yet tested over Bluetooth; no full settings reads (see [Limitations](#limitations-read-this-first)) |
 | 2.4G dongle | `0x3554:0xFA09` | 2.4G Wireless Receiver | Reads and writes OK, about 50 ms for a full read (same protocol as Bluetooth, no frame loss) |
 
 **Windows and Linux: untested.** The library only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](#installation)). If you try it, please open an issue.
@@ -49,9 +50,10 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 
 ## Limitations (read this first)
 
-- **No full settings reads over Bluetooth.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost and a full read could take minutes. Over Bluetooth, `get_basic()`, `update()` and backups raise `AulaError`. `info()`, `set_light_effect()`, `set_mac_mode()`, `update_head()` and `restore()` work, because they only read or write the first frame, or only write. Use USB or the 2.4G dongle for the rest. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
-- **Not implemented yet:** polling, sleep, Win lock and brightness setters, effect colors, per-key RGB, keymap and macros. See the [roadmap](ROADMAP.md).
+- **No full settings reads over Bluetooth.** The keyboard sends long replies faster than it can push them over BLE, so most frames are lost and a full read could take minutes. Over Bluetooth, `get_basic()`, `update()`, `settings()`, `set_settings()` and backups raise `AulaError`. `info()`, `update_head()`, `restore()` and every `set_...()` method work, because they only read and write the 14-byte frames that hold their field, or only write. Win lock, sleep timer and the effect brightness, speed and colors sit in frames that rarely arrive over Bluetooth, so changing them there can take a minute. Use USB or the 2.4G dongle for the rest. See [docs/protocol.md](docs/protocol.md#frame-loss-on-long-replies).
+- **Not implemented yet:** effect colors, per-key RGB, keymap and macros. See the [roadmap](ROADMAP.md).
 - **Effect codes outside the list stay dark.** The firmware accepts all 34 slots, but the F75 only lights up the ones in `aula.EFFECTS`. `set_light_effect()` refuses the other codes.
+- **Brightness and speed use the driver's 1–4 scale.** The keyboard's own shortcuts store brightness values up to 9, which `settings()` reports as they are, but the setters accept only 1–4, like the official driver.
 
 ## Installation
 
@@ -94,7 +96,8 @@ sudo udevadm control --reload-rules
 connection    USB
 battery       100
 mac_mode      False
-polling       3
+polling_rate  1000
+low_latency   False
 light_effect  1
 effect name   always on
 ```
@@ -114,6 +117,8 @@ with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     print(kb.info())                # {'connection': 'USB', 'battery': 100, 'mac_mode': False, ...}
     kb.set_light_effect(3)          # rainbow, see aula.EFFECTS
     kb.set_mac_mode(True)
+    kb.set_sleep_timer(600)         # seconds, see aula.SLEEP_TIMES
+    kb.set_effect_brightness(3, 4)  # rainbow at full brightness
 ```
 
 Every write raises `aula.AulaError` if the block cannot be read, is malformed, or does not read back as written.
@@ -124,9 +129,17 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 |---|---|
 | `connect()` | Opens the keyboard over USB, the 2.4G dongle or Bluetooth, in this order. Raises `AulaError` if none is found. Use it as a context manager, or call `close()` |
 | `kb.name` | `"USB"`, `"2.4G"` or `"Bluetooth"` |
-| `kb.info()` | Connection, battery, macOS mode, polling level and light effect. Fast on both connections |
+| `kb.info()` | Connection, battery, macOS mode, polling rate in Hz, low latency and light effect. Fast on every connection |
 | `kb.set_light_effect(code)` | Sets a light effect from `EFFECTS`. Raises `ValueError` for codes the F75 does not support |
 | `kb.set_mac_mode(on)` | Turns the macOS key layout on or off |
+| `kb.set_polling_rate(hz)` | 250, 500 or 1000 Hz (`POLLING_RATES`) |
+| `kb.set_low_latency(on)` | Turns low latency mode on or off |
+| `kb.set_win_lock(on)` | Locks or unlocks the Win key |
+| `kb.set_sleep_timer(seconds)` | Idle time before the keyboard sleeps, from `SLEEP_TIMES` (30 s to 60 min, `0` = never) |
+| `kb.set_effect_brightness(effect, level)`, `kb.set_effect_speed(effect, level)` | Brightness or speed of one effect, 1–4 (`LEVELS`). Each effect keeps its own values |
+| `kb.set_effect_multicolor(effect, on)` | Built-in colors (`True`) or the effect's own single color (`False`) |
+| `kb.settings()` | The whole block as a `Settings` dataclass: `mac_mode`, `polling_rate`, `low_latency`, `light_effect`, `win_lock`, `sleep_timer` and `effects` (`{code: EffectSettings(brightness, speed, color_flag)}`). Not over Bluetooth |
+| `kb.set_settings(settings)` | Writes a changed `Settings` back. Only the changed fields are validated and written. Not over Bluetooth |
 | `kb.update(change)` | Reads the settings block, calls `change(data)` to edit it in place, writes it back and verifies it. Not over Bluetooth |
 | `kb.update_head(change)` | Same, limited to the first 14 bytes (macOS mode, polling, light effect). Works on every connection |
 | `kb.get_basic()` | Full 128-byte settings block, or `None` if it could not be read. Raises `AulaError` over Bluetooth |
@@ -134,21 +147,29 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 | `kb.set_basic(data)` | Low-level write; returns `True` if the read-back matches |
 | `kb.battery()`, `kb.head()` | Battery level in %, first 14 bytes of the settings block |
 | `EFFECTS` | Light effect codes supported by the F75, with names |
+| `POLLING_RATES`, `SLEEP_TIMES`, `LEVELS` | Values the setters accept, as in the official driver |
+| `Settings.from_block(data)`, `settings.apply(data)` | Parse a block returned by `get_basic()`, and write a `Settings` into one |
 | `valid(data)` | Checks length and end marker of a settings block |
 | `AulaError` | Raised when the keyboard is missing or a read or write fails |
 
-The settings block layout is in [docs/protocol.md](docs/protocol.md#settings-block). With `update()` you can change any field, for example the Win key lock at offset 15:
+Every setter raises `ValueError` for a value outside its list, before anything is written.
+
+The settings block layout is in [docs/protocol.md](docs/protocol.md#settings-block). With `settings()` you can change several fields in one write:
 
 ```python
 with aula.connect() as kb:
-    kb.update(lambda data: data.__setitem__(15, 1))
+    s = kb.settings()
+    s.win_lock = True
+    s.effects[1].speed = 2
+    kb.set_settings(s)
 ```
 
 ## Examples
 
 | Example | What it does |
 |---|---|
-| [`examples/info.py`](examples/info.py) | Prints connection, battery, macOS mode, polling level and current light effect |
+| [`examples/info.py`](examples/info.py) | Prints connection, battery, macOS mode, polling rate, low latency and current light effect |
+| [`examples/settings.py`](examples/settings.py) | Prints every setting, or changes one: `settings.py sleep 600`, `settings.py brightness 1 4` |
 | [`examples/set_light_effect.py`](examples/set_light_effect.py) | Lists the light effects, or sets one: `set_light_effect.py 3` |
 | [`examples/mac_mode.py`](examples/mac_mode.py) | Turns the macOS key layout on or off: `mac_mode.py on` |
 | [`examples/backup_restore.py`](examples/backup_restore.py) | Saves the settings block to JSON and writes it back, over any connection |

@@ -66,7 +66,13 @@ The keyboard sends the reply frames back to back, about 15 ms apart, which is fa
 
 ### Partial settings writes
 
-A write declared as a one-frame transfer (`04 01 00 0E` + bytes 0–13) updates the first 14 bytes of the settings block and leaves the other 114 untouched (verified with a full read over the 2.4G dongle). A transfer declared with 10 frames that stops after the first one is ignored. This makes it possible to change macOS mode, polling and light effect over Bluetooth without a full read.
+A write declared as a one-frame transfer (`04 01 00 0E` + bytes 0–13) updates the first 14 bytes of the settings block and leaves the other 114 untouched (verified with a full read over the 2.4G dongle). A transfer declared with 10 frames that stops after the first one is ignored.
+
+The keyboard stores a transfer when its last frame arrives (`index = total - 1`), and only the frames that were sent are changed. So any frame k can be written on its own as `04 (k+1) k 0E` + bytes 14k–14k+13: the other 114 bytes stay untouched (verified with full reads over the 2.4G dongle for frames 1 and 4). A frame sent with `index >= total` (for example `04 01 01 0E`) is acknowledged but ignored, and so is frame 1 of a declared 10-frame transfer.
+
+The library uses this to change one field: it reads only the frame that holds it, changes the field and writes that frame back. Over Bluetooth this avoids the full read, but frames 1–3 and 6 still arrive rarely, so fields there (Win lock, sleep timer, the brightness and speed of effects 14–20) can take a minute to read.
+
+A write sent while the keyboard is still sending the frames of a read reply is ignored (no echo). After a read that stops early, read until no more reply frames arrive before writing (without this, the first write on the dongle took about 1.5 s, the time of one retry).
 
 ## Settings block
 
@@ -75,19 +81,21 @@ A write declared as a one-frame transfer (`04 01 00 0E` + bytes 0–13) updates 
 | Offset | Meaning |
 |---|---|
 | 0 | macOS mode (`1` = on) |
-| 1 | polling level |
-| 3 | low latency (`3` = on, `1` = off) |
+| 1 | polling rate: `1` 250 Hz, `2` 500 Hz, `3` 1000 Hz |
+| 3 | low latency (`3` = on, `1` = off; the keyboard was found with `2`, which the driver reads as off) |
 | 9–10 | light effect, big endian |
 | 14 | current connection: `0` USB, `1` 2.4G, `2` Bluetooth |
 | 15 | Win key lock (`1` = locked) |
-| 24 | sleep level |
+| 24 | sleep timer: `1` 30 s, `2` 1 min, `3` 90 s, `4` 2 min, `6` 3 min, `10` 5 min, `20` 10 min, `30` 15 min, `40` 20 min, `60` 30 min, `120` 60 min, `0` never |
 | 56–57 | `0x83 0xFF` (the driver writes `0xFF 0xFF`) |
-| 58 + 2k | brightness, speed of effect k + 1 (34 slots) |
+| 58 + 2k | brightness, speed of effect k + 1 (34 slots; the custom effect `277` has none) |
 | 126–127 | end marker `0x5A 0xA5` |
 
 The driver fills the other bytes with constants. This tool never builds a block from scratch: it reads the current one, changes the fields it needs and writes it back.
 
-The speed byte packs the speed in the high nibble and a flag in the low nibble (for example `0x37`, speed 3, flag 7).
+The driver offers brightness and speed 1–4 on the F75. The speed byte packs the speed in the high nibble and a color flag in the low nibble (for example `0x37`, speed 3, flag 7). The driver writes flag `7` when the effect uses its built-in colors and `0` when it uses its own color from the color table.
+
+The keyboard's own shortcuts store other values: on the test keyboard, the brightness bytes held 7–9 and some flags were `4` or `6`. Their exact meaning is not known yet (probably finer brightness steps and preset colors chosen on the keyboard).
 
 ## Light effects
 
