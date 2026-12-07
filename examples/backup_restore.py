@@ -3,9 +3,9 @@
 Usage: python backup_restore.py backup|restore [file]   (default file: backup.json)
 A backup saves the settings block, and the color table, the per-key colors,
 the 3 keymap layers and the macro table. Over Bluetooth a backup or a restore takes many minutes.
-A restore writes back every part the file holds, over any connection (USB, 2.4G or Bluetooth), the settings block
-last; parts the connection cannot write are skipped with a message. Backups made by older versions (settings only)
-restore too.
+A backup is saved only if every part was read. A restore writes back every part the file holds, over any connection
+(USB, 2.4G or Bluetooth), the settings block last; it stops at the first write that fails and prints which parts were
+written and which were not. Backups made by older versions (settings only) restore too.
 """
 import json
 import os
@@ -33,13 +33,9 @@ try:
                 sys.exit("could not read settings")
             saved = {"format": 2, "connection": kb.name, "basic": data}
             for name, (read, _) in PARTS.items():
-                try:
-                    part = read(kb)
-                except aula.AulaError as e:
-                    print(f"skipped {name}: {e}")
-                    continue
+                part = read(kb)  # an AulaError aborts below: nothing is saved
                 if not part:
-                    sys.exit(f"could not read {name}")
+                    sys.exit(f"could not read {name}; nothing saved")
                 saved[name] = part
             with open(path, "w") as f:
                 json.dump(saved, f)
@@ -49,17 +45,17 @@ try:
                 saved = json.load(f)
             if not aula.valid(saved.get("basic")):
                 sys.exit(f"{path} holds no valid settings block")
-            for name, (_, write) in PARTS.items():
-                if name in saved:
-                    try:
-                        ok = write(kb, saved[name])
-                    except aula.AulaError as e:
-                        print(f"skipped {name}: {e}")
-                        continue
-                    if not ok:
-                        sys.exit(f"writing {name} failed or read-back differs")
-                    print("restored", name)
-            kb.restore(saved["basic"])
-            print("restored settings from", path)
+            todo = [name for name in PARTS if name in saved] + ["basic"]
+            for i, name in enumerate(todo):
+                try:
+                    if name == "basic":
+                        kb.restore(saved["basic"])
+                    elif not PARTS[name][1](kb, saved[name]):
+                        raise aula.AulaError("write failed or read-back differs")
+                except (aula.AulaError, ValueError) as e:
+                    sys.exit(f"writing {name} failed: {e}\nwritten: {', '.join(todo[:i]) or 'nothing'}\n"
+                             f"not written: {', '.join(todo[i:])}")
+                print("restored", name)
+            print("restored everything from", path)
 except aula.AulaError as e:
-    sys.exit(f"error: {e}")
+    sys.exit(f"error: {e}" + ("; nothing saved" if sys.argv[1] == "backup" else ""))
