@@ -2,7 +2,8 @@
 
 Usage: python backup_restore.py backup|restore [file]   (default file: backup.json)
 A backup saves the settings block, and the color table, the per-key colors,
-the 3 keymap layers and the macro table (2.4G). Back up over USB or the 2.4G dongle: Bluetooth cannot read them.
+the 3 keymap layers and the macro table (2.4G or Bluetooth: no macro read is known over USB). Over Bluetooth a
+backup or a restore takes many minutes.
 A restore writes back every part the file holds, over any connection (USB, 2.4G or Bluetooth), the settings block
 last; parts the connection cannot write are skipped with a message. Backups made by older versions (settings only)
 restore too.
@@ -59,7 +60,7 @@ try:
                     if not ok:
                         sys.exit(f"writing {name} failed or read-back differs")
                     print("restored", name)
-            kb.restore(saved["basic"])  # last: over Bluetooth, one-frame settings writes need a settings write last
+            kb.restore(saved["basic"])
             print("restored settings from", path)
 except aula.AulaError as e:
     sys.exit(f"error: {e}")

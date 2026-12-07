@@ -1,6 +1,7 @@
 """Show every supported light effect for a few seconds, then put the original settings back.
 
-Usage: python cycle_effects.py [seconds]   (needs USB or the 2.4G dongle: it reads the whole settings block)
+Usage: python cycle_effects.py [seconds]   (over Bluetooth each step takes minutes: it writes
+                                           and reads back the whole settings block)
 """
 import os
 import sys

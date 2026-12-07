@@ -1,11 +1,11 @@
 """Print a keymap layer, remap a key, or reset a layer to the factory keymap.
 
 Usage: python keymap.py [layer]               print what every key sends on a layer (0 default, 1 Fn1, 2 Fn2;
-                                              default 0; USB or 2.4G)
+                                              default 0)
        python keymap.py 2 ESC LCTRL+C         remap a key (names in aula.KEYS) to a value: a name from
                                               aula.KEYCODES, a combination such as LCTRL+C, "MACRO 0 repeat 1"
                                               or a raw value such as 0x0004002B
-       python keymap.py reset 2               OVERWRITE a layer with aula.DEFAULT_KEYMAP (also over Bluetooth),
+       python keymap.py reset 2               OVERWRITE a layer with aula.DEFAULT_KEYMAP,
                                               captured from one ANSI F75: other variants may differ
 """
 import os

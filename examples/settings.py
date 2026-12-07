@@ -1,6 +1,6 @@
 """Print the typed settings, or change one of them.
 
-Usage: python settings.py                       print every setting (USB or 2.4G)
+Usage: python settings.py                       print every setting
        python settings.py polling 250|500|1000  polling rate in Hz
        python settings.py low_latency on|off
        python settings.py win_lock on|off
@@ -8,8 +8,7 @@ Usage: python settings.py                       print every setting (USB or 2.4G
        python settings.py brightness 1 4        effect code, level 1-4
        python settings.py speed 1 4             effect code, level 1-4
        python settings.py multicolor 1 on|off   built-in colors or the effect's own color
-Changes also work over Bluetooth (untested there); Win lock, sleep timer and the brightness and speed of effects
-15-17 sit in frames that arrive rarely there, so changing them can take a minute.
+Over Bluetooth each change reads, writes and reads back the whole settings block, so it can take minutes.
 """
 import os
 import sys

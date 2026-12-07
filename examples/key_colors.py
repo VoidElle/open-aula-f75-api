@@ -1,8 +1,8 @@
 """Print the per-key colors of the custom effect, or change them and switch to it.
 
-Usage: python key_colors.py                 print the color of every key (USB or 2.4G)
+Usage: python key_colors.py                 print the color of every key
        python key_colors.py ESC 255 0 0     show the custom effect and set one key (names in aula.KEYS)
-       python key_colors.py fill 0 0 255    show the custom effect and set every key (also over Bluetooth)
+       python key_colors.py fill 0 0 255    show the custom effect and set every key
 """
 import os
 import sys
@@ -19,8 +19,7 @@ try:
         if args:
             name, *rgb = args
             rgb = list(map(int, rgb))
-            # the per-key colors show only in the custom effect; set it first: over Bluetooth a settings change
-            # right after a per-key write is refused
+            # the per-key colors show only in the custom effect
             kb.set_light_effect(277)
             if name == "fill":
                 kb.fill(rgb)
