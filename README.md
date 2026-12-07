@@ -1,13 +1,14 @@
 <div align="center">
   <img src="./assets/banner.png" alt="Open AULA F75 API: Python API for lighting and settings, over USB, 2.4G and Bluetooth" width="100%">
   <br><br>
-  <a href="#compatibility"><img src="https://img.shields.io/badge/macOS-tested-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
-  <a href="#compatibility"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-untested-lightgrey?style=flat-square" alt="Windows and Linux untested"></a>
+  <a href="#compatibility-"><img src="https://img.shields.io/badge/macOS-tested-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS"></a>
+  <a href="#compatibility-"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-untested-lightgrey?style=flat-square" alt="Windows and Linux untested"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
   <a href="docs/protocol.md"><img src="https://img.shields.io/badge/link-USB%20%7C%202.4G%20%7C%20Bluetooth%20LE-0082FC?style=flat-square&logo=bluetooth&logoColor=white" alt="USB, 2.4G and Bluetooth LE"></a>
   <a href="docs/protocol.md"><img src="https://img.shields.io/badge/official%20driver-not%20required-2ea44f?style=flat-square" alt="No official driver"></a>
   <br>
   <a href="https://github.com/VoidElle/open-aula-f75-api/stargazers"><img src="https://img.shields.io/github/stars/VoidElle/open-aula-f75-api?style=flat-square" alt="stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/VoidElle/open-aula-f75-api?style=flat-square" alt="license"></a>
   <a href="https://github.com/VoidElle/open-aula-f75-api/commits/main"><img src="https://img.shields.io/github/last-commit/VoidElle/open-aula-f75-api?style=flat-square" alt="last commit"></a>
 </div>
 
@@ -18,7 +19,7 @@ Python API library to read and change the settings of the **AULA F75** keyboard 
 > [!WARNING]
 > **Take a backup before changing anything.** [`examples/backup_restore.py`](examples/backup_restore.py) saves the settings block, the color table, the per-key colors and the 3 keymap layers and the macro table, and saves nothing if any part cannot be read. Back up and restore over any connection (over Bluetooth it takes many minutes). The high-level methods change only the requested field and verify the result by reading it back.
 
-## What works
+## What works ✨
 
 - **Info:** connection type, battery level and status byte, whether the USB cable is plugged in, macOS mode, polling rate, low latency, current light effect.
 - **Notifications:** the unsolicited frames the 2.4G dongle and Bluetooth send (keyboard online or offline, battery), read one at a time with a timeout.
@@ -32,9 +33,9 @@ Python API library to read and change the settings of the **AULA F75** keyboard 
 - **Settings:** polling rate, low latency, Win key lock, sleep timer, and brightness, speed and built-in colors of each effect, with the values the official driver allows. `settings()` returns them all as a typed `Settings` object.
 - **Backup and restore:** the settings block, color table, per-key colors, keymap layers and macros, saved as JSON ([`examples/backup_restore.py`](examples/backup_restore.py)).
 
-**Same API on every connection.** Every method works over USB, the 2.4G dongle and Bluetooth, except `notification()`, which raises `AulaError` over USB (USB sends no notifications). Settings, colors, per-key colors, keymap and macro writes are read back in full and compared. Bluetooth is much slower: see [Limitations](#limitations-read-this-first). `connect()` picks USB first, then the 2.4G dongle, then Bluetooth.
+**Same API on every connection.** Every method works over USB, the 2.4G dongle and Bluetooth, except `notification()`, which raises `AulaError` over USB (USB sends no notifications). Settings, colors, per-key colors, keymap and macro writes are read back in full and compared. Bluetooth is much slower: see [Limitations](#limitations-read-this-first-). `connect()` picks USB first, then the 2.4G dongle, then Bluetooth.
 
-## Compatibility
+## Compatibility 🧪
 
 **Confirmed working on an AULA F75** (device UUID `3298534883533`), macOS 27.2, Python 3.13:
 
@@ -44,13 +45,13 @@ Python API library to read and change the settings of the **AULA F75** keyboard 
 | 2.4G dongle | `0x3554:0xFA09` | 2.4G Wireless Receiver | Yes | Yes | about 50 ms | about 2 s | 1.7 s / 6.4 s |
 | Bluetooth LE | `0x3554:0xFA07` | AULA-F75 5.0 KB | Yes | Yes | 3 s to 5 min | 13–72 s | 11 min / 7 min |
 
-"Whole API verified" means every read and write was run on the keyboard over that connection, each change read back and restored, and the same parity script gave identical results on all three. Not verified anywhere: macro playback and `factory_reset()`. Bluetooth is slow because it loses most frames of long replies, so reads repeat until every frame has arrived (see [Limitations](#limitations-read-this-first)).
+"Whole API verified" means every read and write was run on the keyboard over that connection, each change read back and restored, and the same parity script gave identical results on all three. Not verified anywhere: macro playback and `factory_reset()`. Bluetooth is slow because it loses most frames of long replies, so reads repeat until every frame has arrived (see [Limitations](#limitations-read-this-first-)).
 
 **Windows and Linux: untested.** The library only uses hidapi, which supports both, and the macOS-only call is skipped elsewhere. On Linux, a udev rule is needed to access `/dev/hidraw*` without root (see [Installation](docs/installation.md)). If you try it, please open an issue.
 
 The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the same driver, but some use a different protocol or settings layout. If you try another one, please open an issue with the model, the output of [`examples/info.py`](examples/info.py) and what worked.
 
-## Limitations (read this first)
+## Limitations (read this first) 🚨
 
 - **Bluetooth is slow:** same API, but a full read takes seconds to minutes, and a backup about 11 min.
 - **Writes are refused unless the device UUID is the F75's** (`connect(check_model=False)` skips the check).
@@ -61,11 +62,11 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 
 Details, timings and workarounds: [docs/limitations.md](docs/limitations.md).
 
-## Installation
+## Installation 📦
 
 Requirements, setup, the first connection check and the first backup: [docs/installation.md](docs/installation.md).
 
-## Usage
+## Usage 🚀
 
 ```python
 import open_aula_f75_api as aula
@@ -93,7 +94,7 @@ Every write raises `aula.AulaError` if the block cannot be read or is malformed,
 
 Every member of the package is listed in [docs/api.md](docs/api.md).
 
-## Examples
+## Examples 💡
 
 | Example | What it does |
 |---|---|
@@ -111,7 +112,7 @@ Every member of the package is listed in [docs/api.md](docs/api.md).
 
 Run them from the repository root, for example `.venv/bin/python examples/info.py`. They work with or without `pip install -e .`.
 
-### Tests
+### Tests ✅
 
 The tests run without a keyboard, against fake HID devices that answer like the keyboard over USB and wireless ([`tests/fakehid.py`](tests/fakehid.py)). CI runs the same commands on Python 3.10 and 3.13:
 
@@ -121,30 +122,30 @@ The tests run without a keyboard, against fake HID devices that answer like the 
 .venv/bin/python -m pytest
 ```
 
-### Troubleshooting
+### Troubleshooting 🔍
 
 Common errors and their fixes: [docs/troubleshooting.md](docs/troubleshooting.md).
 
-## Contributing
+## Contributing 🤝
 
 Contributions are welcome.
 
 ### How to help
 
-- **Report bugs** via [GitHub Issues](https://github.com/VoidElle/open-aula-f75-api/issues), with the connection (USB, 2.4G or Bluetooth), the output of [`examples/info.py`](examples/info.py) and the full error.
-- **Test other systems and models:** Windows, Linux, the F75 Max, ISO layouts or other AULA keyboards. Open an issue saying what worked and what did not.
-- **Submit PRs** for fixes and improvements via [GitHub Pull requests](https://github.com/VoidElle/open-aula-f75-api/pulls).
-- **Improve the documentation** in this README and in [`docs/`](docs).
+- 🐛 **Report bugs** via [GitHub Issues](https://github.com/VoidElle/open-aula-f75-api/issues), with the connection (USB, 2.4G or Bluetooth), the output of [`examples/info.py`](examples/info.py) and the full error.
+- 🧪 **Test other systems and models:** Windows, Linux, the F75 Max, ISO layouts or other AULA keyboards. Open an issue saying what worked and what did not.
+- 🔧 **Submit PRs** for fixes and improvements via [GitHub Pull requests](https://github.com/VoidElle/open-aula-f75-api/pulls).
+- 📖 **Improve the documentation** in this README and in [`docs/`](docs).
 
-### Development
+### Development 🛠️
 
 1. Fork and clone the repository, and create the environment (see [Installation](docs/installation.md)).
 2. Create a feature branch: `git checkout -b feature/name`.
-3. Run the checks before every commit (see [Tests](#tests)): `.venv/bin/ruff check .` and `.venv/bin/python -m pytest`. New behavior needs a test against the fake devices in [`tests/fakehid.py`](tests/fakehid.py).
+3. Run the checks before every commit (see [Tests](#tests-)): `.venv/bin/ruff check .` and `.venv/bin/python -m pytest`. New behavior needs a test against the fake devices in [`tests/fakehid.py`](tests/fakehid.py).
 4. If you test on a real keyboard, take a backup first with [`examples/backup_restore.py`](examples/backup_restore.py) and restore it after. Never run `factory_reset()` on a keyboard you need.
 5. Submit a PR with a clear description, saying which connections you tested on a keyboard, if any.
 
-## Documentation
+## Documentation 📖
 
 - [docs/installation.md](docs/installation.md): requirements, setup, connection check and first backup.
 - [docs/api.md](docs/api.md): every member of the package, with its arguments and errors.
@@ -152,6 +153,6 @@ Contributions are welcome.
 - [docs/troubleshooting.md](docs/troubleshooting.md): error messages and fixes.
 - [docs/protocol.md](docs/protocol.md): HID interfaces, USB and wireless (2.4G, Bluetooth) framing, the command list, the settings block, color table, per-key color, keymap and macro table layouts, the key table, the light effect codes, and the Bluetooth frame-loss behavior.
 
-## License
+## License 📄
 
-[MIT](LICENSE)
+Released under the [MIT License](LICENSE): you may use, copy, modify and distribute this library, also in commercial or closed-source projects, as long as you keep the copyright and license notice. It comes without any warranty: writing to the keyboard is at your own risk.
