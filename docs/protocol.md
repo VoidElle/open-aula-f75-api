@@ -52,7 +52,7 @@ checksum = (0x13 + sum(bytes[0:18])) % 256
 
 | Command | Request | Reply frames |
 |---|---|---|
-| UUID | `05 01 00 00` | 1 (data bytes 0–5: the UUID, big endian; the write check verified over 2.4G, not yet over Bluetooth with the current code) |
+| UUID | `05 01 00 00` | 1 (data bytes 0–5: the UUID, big endian; the write check verified over 2.4G and Bluetooth) |
 | Battery | `4A 00 00 00` | 1 (level, status) |
 | Read settings | `44 01 00 10` | 10 |
 | Write settings | cmd `04`, 128 bytes | echo per frame |
