@@ -5,7 +5,7 @@
   <a href="#compatibility"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-untested-lightgrey?style=flat-square" alt="Windows and Linux untested"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
   <a href="docs/protocol.md"><img src="https://img.shields.io/badge/link-USB%20%7C%202.4G%20%7C%20Bluetooth%20LE-0082FC?style=flat-square&logo=bluetooth&logoColor=white" alt="USB, 2.4G and Bluetooth LE"></a>
-  <a href="#why"><img src="https://img.shields.io/badge/official%20driver-not%20required-2ea44f?style=flat-square" alt="No official driver"></a>
+  <a href="docs/protocol.md"><img src="https://img.shields.io/badge/official%20driver-not%20required-2ea44f?style=flat-square" alt="No official driver"></a>
   <br>
   <a href="https://github.com/VoidElle/open-aula-f75-api/stargazers"><img src="https://img.shields.io/github/stars/VoidElle/open-aula-f75-api?style=flat-square" alt="stars"></a>
   <a href="https://github.com/VoidElle/open-aula-f75-api/commits/main"><img src="https://img.shields.io/github/last-commit/VoidElle/open-aula-f75-api?style=flat-square" alt="last commit"></a>
@@ -13,16 +13,10 @@
 
 > **Disclaimer:** this is an unofficial, community-developed project. It is not affiliated with, endorsed by, or supported by AULA or Epomaker. All product names and trademarks are the property of their respective owners. Use at your own risk, especially when writing settings.
 
-Python API library to read and change the settings of the **AULA F75** keyboard over USB, the 2.4G dongle or Bluetooth. It was built for macOS, where no official software exists, and it uses [hidapi](https://github.com/libusb/hidapi), so it should also run on Windows and Linux.
+Python API library to read and change the settings of the **AULA F75** keyboard over USB, the 2.4G dongle or Bluetooth. It was built for macOS: the official software runs only on Windows, and the web driver only in Chrome or Edge. It sends the same commands as that driver, from which the protocol was reconstructed, and uses [hidapi](https://github.com/libusb/hidapi), so it should also run on Windows and Linux.
 
 > [!WARNING]
 > **Take a backup before changing anything.** [`examples/backup_restore.py`](examples/backup_restore.py) saves the settings block, the color table, the per-key colors and the 3 keymap layers and the macro table, and saves nothing if any part cannot be read. Back up and restore over any connection (over Bluetooth it takes many minutes). The high-level methods change only the requested field and verify the result by reading it back.
-
-## Why
-
-The official AULA software only runs on Windows, and its manual says it needs a wired connection. AULA also has a browser-based driver, but it only works in Chrome or Edge and was not tested on macOS. On a Mac you would need a Windows PC or VM just to change the lighting.
-
-The keyboard exposes a vendor HID interface on USB, 2.4G and Bluetooth. The protocol was reconstructed from the official web driver, so this library sends the same commands the vendor software sends.
 
 ## What works
 
