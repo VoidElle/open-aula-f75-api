@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import aula
+import open_aula_f75_api as aula
 
 args = sys.argv[1:]
 if args and len(args) != 4:

@@ -7,7 +7,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import aula
+import open_aula_f75_api as aula
 
 delay = float(sys.argv[1]) if len(sys.argv) > 1 else 3
 

@@ -92,10 +92,10 @@ cd open-aula-f75-api
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e .
 ```
 
-On Windows, use `py -m venv .venv` and `.venv\Scripts\pip install -r requirements.txt`, then use `.venv\Scripts\python` wherever this guide says `.venv/bin/python`.
+This installs the `open_aula_f75_api` package (the `open-aula-f75-api` project, not on PyPI) and its only dependency, [hidapi](https://pypi.org/project/hidapi/). On Windows, use `py -m venv .venv` and `.venv\Scripts\pip install -e .`, then use `.venv\Scripts\python` wherever this guide says `.venv/bin/python`.
 
 On Linux, give your user access to the keyboard's hidraw nodes, then unplug and replug it:
 
@@ -131,11 +131,11 @@ effect name    always on
 ## Usage
 
 ```python
-import aula
+import open_aula_f75_api as aula
 
 with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     print(kb.info())                # {'connection': 'USB', 'battery': 100, 'battery_status': 1, ...}
-    kb.set_light_effect(3)          # rainbow, see aula.EFFECTS
+    kb.set_light_effect(aula.Effect.RAINBOW)  # or its code, 3: see aula.EFFECTS
     kb.set_mac_mode(True)
     kb.set_sleep_timer(600)         # seconds, see aula.SLEEP_TIMES
     kb.set_effect_brightness(3, 4)  # rainbow at full brightness
@@ -155,6 +155,8 @@ with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
 Every write raises `aula.AulaError` if the block cannot be read, is malformed, or does not read back as written.
 
 ### API reference
+
+Members of the `open_aula_f75_api` package, imported as `aula` in these examples. Public functions and methods have type hints (the package ships `py.typed`).
 
 | Member | Description |
 |---|---|
@@ -198,6 +200,7 @@ Every write raises `aula.AulaError` if the block cannot be read, is malformed, o
 | `kb.notification(timeout=1.0)` | Next unsolicited notification over 2.4G or Bluetooth: `{"type": "online", "online": bool}`, `{"type": "battery", "level": 100, "status": 1}` or `{"type": n, "data": [...]}`; `None` after `timeout` seconds. Raises `AulaError` over USB |
 | `kb.factory_reset(mode=0, confirm=False)` | **Factory reset.** Raises `AulaError` unless `confirm=True`. `mode` is the driver's argument (it only uses `0`). Never tested on a keyboard; returns `True` when the keyboard answers (USB: always) |
 | `EFFECTS` | Light effect codes supported by the F75, with names |
+| `Effect` | The same codes as an `IntEnum` (`Effect.RAINBOW == 3`), accepted wherever an effect code is |
 | `KEYS` | The 80 keys of the F75, row by row: `{name: (keymap position, light position)}` |
 | `KEYCODES`, `MODIFIERS` | Key names for `remap()` and their 4-byte values; modifier bits for combinations |
 | `LAYERS`, `DEFAULT_KEYMAP` | `(0, 1, 2)`; the factory keymap of each layer, as `{keymap position: value}` |
@@ -212,6 +215,8 @@ Every setter raises `ValueError` for a value outside its list, before anything i
 The settings block layout is in [docs/protocol.md](docs/protocol.md#settings-block). With `settings()` you can change several fields in one write:
 
 ```python
+import open_aula_f75_api as aula
+
 with aula.connect() as kb:
     s = kb.settings()
     s.win_lock = True
@@ -235,7 +240,17 @@ with aula.connect() as kb:
 | [`examples/backup_restore.py`](examples/backup_restore.py) | Saves the settings block to JSON and writes it back, over any connection |
 | [`examples/cycle_effects.py`](examples/cycle_effects.py) | Shows every light effect for a few seconds, then restores the original settings |
 
-Run them from the repository root, for example `.venv/bin/python examples/info.py`.
+Run them from the repository root, for example `.venv/bin/python examples/info.py`. They work with or without `pip install -e .`.
+
+### Tests
+
+The tests run without a keyboard, against fake HID devices that answer like the keyboard over USB and wireless ([`tests/fakehid.py`](tests/fakehid.py)). CI runs the same commands on Python 3.10 and 3.13:
+
+```bash
+.venv/bin/pip install pytest ruff==0.17.6
+.venv/bin/ruff check .
+.venv/bin/python -m pytest
+```
 
 ### Troubleshooting
 

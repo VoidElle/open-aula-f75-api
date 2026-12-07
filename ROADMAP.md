@@ -83,13 +83,21 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
   Findings: the driver's `reset_factory(mode)` defaults to mode `0` and its only caller (the generic Device page) passes nothing, so `0` is the only mode it uses; no other value appears in the driver, and it says nothing about what is reset beyond "restore the device to the factory settings". The F75's own settings page does not use it: its "restore" rewrites the default keymap layer, the colors, the macros and the sleep timer from the computer. Over USB the driver sends `11 <mode> 00 01 00 01 00` and reads no answer (cmd `11`, not `06`). Never executed on the keyboard, in any mode: tested only against a fake HID device in `tests/test_device.py` (refusal without `confirm=True`, exact bytes). The driver handles one notification type, `0A .. .. .. 02 <state>` (data byte 1 = `01` online, else offline), and re-identifies the keyboard when it comes online; it ignores the others. On the dongle a type `05` notification, `0A 01 00 04 05 64 01 00`, arrived once after the first request of a session, carrying the same level and status as the battery reply; nothing else came in 5 minutes of listening (the keyboard was not turned off, so the online/offline frames were not seen). Every reply reader filters frames by cmd, so `0A` frames never confused them; the reads now queue them for `notification()`. The battery status is stored but never decoded or shown by the driver for this keyboard; the test keyboard reported status `1` at 100 % over 2.4G (USB cable not connected to the computer), so the values are left undecoded (charging or full is likely, not verified).
 
+- [x] Package and quality:
+
+  | Item | Where |
+  |---|---|
+  | Package layout: `import open_aula_f75_api as aula`, `pip install -e .` | `pyproject.toml` (project `open-aula-f75-api`, Python 3.10+, `hidapi` the only dependency), `open_aula_f75_api/__init__.py` (the former `aula.py`, one module: splitting it added nothing), `py.typed` |
+  | Typed public API | Type hints on every public function and method; `Settings`, `EffectSettings` dataclasses; `Effect` (`IntEnum`) names the effect codes, and ints keep working |
+  | Tests without a keyboard | `tests/fakehid.py`: fake 2.4G/Bluetooth and USB keyboards that answer reads from their memory, store writes and check every checksum. `tests/test_protocol.py`: framing and checksum, report id prefix, connection order, settings parse and apply, the bytes each setter changes (USB, 2.4G, and the one-frame Bluetooth writes), restore, color table layout, per-key planes, keymap encode/decode and layer frames, macro encode/decode and paged writes. `tests/test_device.py`: factory reset refusal and bytes, notification queueing, battery status |
+  | GitHub Actions | `.github/workflows/ci.yml`: `ruff check .` and `pytest` on Python 3.10 and 3.13, Ubuntu (hidapi installs from its manylinux wheel) |
+
+  Notes: the top-level `aula.py` was removed, not kept as a shim (the repository is private and pre-release); examples, tests and docs import the package. `requirements.txt` was replaced by `pyproject.toml`. Polling rate and sleep timer have no enums: their values are already plain Hz and seconds (`set_polling_rate(1000)`, `set_sleep_timer(300)`), so names would add nothing. `Settings` still reports ints.
+
 ## 5. Package and quality
 
-- [ ] Package layout (`open_aula_f75_api/`) and release on PyPI, like the other `open-*-api` libraries
-- [ ] Typed public API (dataclasses, enums for effects, polling, sleep)
-- [ ] Tests against a fake HID device that replays recorded frames, so CI runs without a keyboard
-- [ ] GitHub Actions: lint and tests
-- [ ] Optional async API
+- [ ] Release on PyPI: ready, not published. `pyproject.toml` builds the package; there is no release workflow, and the repository has no license file yet, so the license must be chosen before a release.
+- Optional async API: not planned for now. Every transfer is a short blocking hidapi call (about 50 ms for a full read over 2.4G), so callers that need async can wrap the methods with `asyncio.to_thread()`.
 
 ## 6. Compatibility
 

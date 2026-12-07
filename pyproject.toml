@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-aula-f75-api"
+version = "0.1.0"
+description = "Read and change AULA F75 keyboard settings over USB, the 2.4G dongle or Bluetooth"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["hidapi"]
+classifiers = ["Programming Language :: Python :: 3", "Typing :: Typed"]
+
+[project.urls]
+Repository = "https://github.com/VoidElle/open-aula-f75-api"
+
+[tool.setuptools]
+packages = ["open_aula_f75_api"]
+
+[tool.setuptools.package-data]
+open_aula_f75_api = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]  # the tests also run from a checkout without pip install -e .
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]  # pinned so a newer ruff does not change what CI checks
+
+[tool.ruff.lint.per-file-ignores]
+"examples/*" = ["E402"]  # the import follows the sys.path line that lets examples run from a checkout

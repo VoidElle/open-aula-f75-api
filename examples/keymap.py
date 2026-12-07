@@ -11,7 +11,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import aula
+import open_aula_f75_api as aula
 
 args = sys.argv[1:]
 if len(args) > 3 or len(args) == 2 and args[0] != "reset":

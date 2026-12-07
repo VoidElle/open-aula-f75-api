@@ -10,13 +10,13 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import aula
+import open_aula_f75_api as aula
 
 FLAG = "--i-understand-this-erases-everything"
 WARNING = """WARNING: a factory reset restores the keyboard to its factory settings. Expect to lose the whole configuration:
 settings, light effects, effect colors, per-key colors, keymap layers and macros (the driver does not say which parts
 it resets). It cannot be undone, and it was never tested by this library. Take a backup first
-(examples/backup_restore.py)."""
+(examples/backup_restore.py)."""  # noqa: E501
 
 args = sys.argv[1:]
 if args[:1] == ["factory-reset"]:

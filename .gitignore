@@ -2,3 +2,9 @@
 __pycache__/
 backup*.json
 .DS_Store
+.idea/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/

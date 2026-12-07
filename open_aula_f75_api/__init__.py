@@ -1,6 +1,8 @@
 """Open AULA F75 API: read and change AULA F75 settings over USB, 2.4G or Bluetooth
 (protocol taken from the official AULA web driver).
 
+Usage: import open_aula_f75_api as aula; with aula.connect() as kb: print(kb.info())
+
 USB  (0x258A:0x010C, "kb_by_v2_wired"):    feature report 6, 519-byte payload = 7-byte header + data.
 2.4G (0x3554:0xFA09, "kb_by_v2_wireless"): same framing as BLE below, without frame loss.
 BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, index, len, 14 data, checksum],
@@ -13,7 +15,8 @@ BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, 
      reads queue them for notification().
 
 Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=low_latency(3/1)
-[9:11]=light_mode [14]=connection (0 USB, 1 2.4G, 2 BLE) [15]=win_lock [24]=sleep_level [58+2k]=bright,speed of light mode k+1 (34 modes),
+[9:11]=light_mode [14]=connection (0 USB, 1 2.4G, 2 BLE) [15]=win_lock [24]=sleep_level
+[58+2k]=bright,speed of light mode k+1 (34 modes),
 [126:128]=0x5A 0xA5.
 
 Color table (512 bytes): 7 RGB presets (red, green, blue, yellow, magenta, cyan, white) per effect, effect k at
@@ -33,7 +36,10 @@ macro as [name length, UTF-8 name, 4 bytes per event]; macro k of the table is s
 import ctypes
 import sys
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import IntEnum
+from typing import TypeVar
 
 import hid
 
@@ -42,7 +48,7 @@ if sys.platform == "darwin":
     ctypes.CDLL(hid.__file__).hid_darwin_set_open_exclusive(0)
 
 
-def _open(vid, pid, usage_page):
+def _open(vid: int, pid: int, usage_page: int) -> hid.device | None:
     for d in hid.enumerate(vid, pid):
         if d["usage_page"] == usage_page:
             h = hid.device()
@@ -61,6 +67,32 @@ EFFECTS = {
     7: "ripple", 8: "starry", 10: "continuous flow", 11: "go with the flow", 12: "shadow",
     13: "sine wave", 15: "windmill", 16: "waterfall", 17: "blooming flowers", 277: "custom (per key)",
 }
+
+
+class Effect(IntEnum):
+    """Names for the codes of EFFECTS; any method that takes an effect code also takes these (they are ints)."""
+
+    OFF = 0
+    ALWAYS_ON = 1
+    BREATHING = 2
+    RAINBOW = 3
+    REACTIVE_BURST = 4
+    RAIN = 5
+    RIPPLE = 7
+    STARRY = 8
+    CONTINUOUS_FLOW = 10
+    GO_WITH_THE_FLOW = 11
+    SHADOW = 12
+    SINE_WAVE = 13
+    WINDMILL = 15
+    WATERFALL = 16
+    BLOOMING_FLOWERS = 17
+    CUSTOM = 277
+
+
+Rgb = tuple[int, int, int]
+MacroEvent = tuple[str, str, int]  # (key, "down" or "up", delay in ms)
+Macro = tuple[str, list[MacroEvent]]  # (name, events)
 
 
 POLLING_RATES = {250: 1, 500: 2, 1000: 3}  # Hz -> settings byte 1
@@ -116,7 +148,8 @@ _MEDIA = {  # consumer usages (bytes 2-3, type 2), the driver's list
 }
 # Key name -> 4-byte value, for remap(). Type 1 = mouse button, 0x0D = Fn ("Fn" and "Fn1" in the driver).
 KEYCODES = {
-    "NONE": 0, **_USAGES, **{n: m << 16 for n, m in MODIFIERS.items()}, **{n: 0x02000000 | u for n, u in _MEDIA.items()},
+    "NONE": 0, **_USAGES, **{n: m << 16 for n, m in MODIFIERS.items()},
+    **{n: 0x02000000 | u for n, u in _MEDIA.items()},
     "MOUSE_LEFT": 0x01010100, "MOUSE_RIGHT": 0x01020100, "MOUSE_MIDDLE": 0x01030100, "MOUSE_BACK": 0x01040100,
     "MOUSE_FORWARD": 0x01050100, "FN": 0x0D000000, "FN1": 0x0D010000,
 }
@@ -149,7 +182,7 @@ DEFAULT_KEYMAP = (
 )
 
 
-def key_name(value):
+def key_name(value: int) -> str:
     """Name of a 4-byte key value: "A", "LCTRL+C", "MUTE", "MACRO 0 repeat 1", or hex when not decoded."""
     names = {v: n for n, v in KEYCODES.items()}
     if value in names:
@@ -164,7 +197,7 @@ def key_name(value):
     return f"0x{value:08X}"
 
 
-def key_value(key):
+def key_value(key: int | str) -> int:
     """4-byte value of a name from key_name() (or KEYCODES, or "0x..."), or of an int, validated."""
     if isinstance(key, int):
         if not 0 <= key <= 0xFFFFFFFF:
@@ -188,7 +221,7 @@ def key_value(key):
     return value
 
 
-def macro_key(slot, mode="circle", count=1):
+def macro_key(slot: int, mode: str = "circle", count: int = 1) -> int:
     """Value of a key that plays macro `slot` (0-255) in a mode of MACRO_MODES: "circle" `count` times (1-255),
     "repeat" while held, "button" until any key is pressed. The default plays it once."""
     _check(slot, range(256), "macro slot")
@@ -206,7 +239,7 @@ def _macro_event(key, action, delay):
     return [kind | up | delay >> 16, delay >> 8 & 0xFF, delay & 0xFF, _MACRO_KINDS[kind][key]]
 
 
-def encode_macros(macros):
+def encode_macros(macros: Sequence[tuple[str, Sequence[MacroEvent]]]) -> list[int]:
     """Macro table bytes of [(name, [(key, "down" or "up", delay_ms), ...]), ...]; macro k plays from slot k.
     The delay is the pause after the event, as the driver records it. Keys: KEYCODES keys and modifiers, MOUSE_*."""
     if len(macros) > 256:
@@ -233,7 +266,7 @@ def _macro_entries(data):
     return [(data[4 * i] | data[4 * i + 1] << 8, data[4 * i + 2] | data[4 * i + 3] << 8) for i in range(n)]
 
 
-def decode_macros(data):
+def decode_macros(data: Sequence[int]) -> list[Macro]:
     """Inverse of encode_macros(): [(name, [(key, action, delay_ms), ...]), ...]. Unknown codes are shown as hex."""
     names = {k: {c: n for n, c in codes.items()} for k, codes in _MACRO_KINDS.items()}
     macros = []
@@ -319,10 +352,10 @@ class Settings:
     light_effect: int
     win_lock: bool
     sleep_timer: int | None  # seconds, 0 = never
-    effects: dict  # effect code -> EffectSettings
+    effects: dict[int, EffectSettings]  # effect code -> EffectSettings
 
     @classmethod
-    def from_block(cls, d):
+    def from_block(cls, d: Sequence[int]) -> "Settings":
         rate = {v: k for k, v in POLLING_RATES.items()}.get(d[1])
         sleep = {v: k for k, v in SLEEP_TIMES.items()}.get(d[24])
         effects = {}
@@ -332,7 +365,7 @@ class Settings:
                 effects[code] = EffectSettings(d[o], d[o + 1] >> 4, d[o + 1] & 0x0F)
         return cls(d[0] == 1, rate, d[3] == 3, d[9] * 256 + d[10], d[15] == 1, sleep, effects)
 
-    def apply(self, d):
+    def apply(self, d: list[int]) -> None:
         """Write the fields that differ from block `d` into it, validating each changed value."""
         old = Settings.from_block(d)
         if self.mac_mode != old.mac_mode:
@@ -358,25 +391,28 @@ class Settings:
                 d[o + 1] = d[o + 1] & 0xF0 | _check(e.color_flag, range(16), "color flag")
 
 
-def valid(data):
+def valid(data: object) -> bool:
     """True if `data` looks like a settings block: 128 bytes ending with the 0x5A 0xA5 marker."""
     return isinstance(data, list) and len(data) == 128 and data[126:128] == [0x5A, 0xA5]
+
+
+_D = TypeVar("_D", bound="_Device")
 
 
 class _Device:
     """Shared high-level API. Subclasses provide battery_status(), head(), get_basic(), set_basic() and
     _factory_reset()."""
 
-    def close(self):
+    def close(self) -> None:
         self.h.close()
 
-    def __enter__(self):
+    def __enter__(self: _D) -> _D:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def info(self):
+    def info(self) -> dict:
         """Fast status: connection, battery, mac mode, polling rate, low latency and light effect."""
         h = self.head()
         if h is None:
@@ -392,15 +428,15 @@ class _Device:
             "light_effect": h[9] * 256 + h[10],
         }
 
-    def battery(self):
+    def battery(self) -> int | None:
         """Battery level in %."""
         return self.battery_status()[0]
 
-    def notification(self, timeout=1.0):
+    def notification(self, timeout: float = 1.0) -> dict | None:
         """Next unsolicited notification (wireless cmd 0x0A), or None after `timeout` seconds."""
         raise AulaError("notifications are only sent over the 2.4G dongle and Bluetooth")
 
-    def factory_reset(self, mode=0, confirm=False):
+    def factory_reset(self, mode: int = 0, confirm: bool = False) -> bool:
         """Factory reset (wireless cmd 0x06, USB cmd 0x11): restores the factory settings, so expect to lose the whole
         configuration. Refuses unless confirm=True. `mode` is the driver's reset argument: it only ever sends 0,
         other values are not known. Not tested on a keyboard."""
@@ -408,7 +444,7 @@ class _Device:
             raise AulaError("factory_reset() erases the keyboard's configuration; pass confirm=True to do it")
         return self._factory_reset(_check(mode, range(256), "reset mode"))
 
-    def update(self, change):
+    def update(self, change: Callable[[list[int]], object]) -> None:
         """Read the settings block, apply `change(data)` in place, write it back and verify it."""
         data = self.get_basic()
         if not valid(data):
@@ -419,7 +455,7 @@ class _Device:
         if not self.set_basic(data):
             raise AulaError("write failed or read-back differs")
 
-    def update_head(self, change):
+    def update_head(self, change: Callable[[list[int]], object]) -> None:
         """Like update(), limited to the first 14 bytes (mac mode, polling, light effect).
         Works over Bluetooth too, since it needs no full read there."""
         head = self.head()
@@ -443,43 +479,43 @@ class _Device:
         """Change bytes inside the given 14-byte frames of the block (Bluetooth writes only those frames)."""
         self.update(change)
 
-    def settings(self):
+    def settings(self) -> Settings:
         """The settings block as a Settings object. Needs a full read (USB or 2.4G)."""
         data = self.get_basic()
         if not valid(data):
             raise AulaError("could not read settings")
         return Settings.from_block(data)
 
-    def set_settings(self, settings):
+    def set_settings(self, settings: Settings) -> None:
         """Write a Settings object back; only the fields that changed are validated and written."""
         self.update(settings.apply)
 
-    def set_polling_rate(self, hz):
+    def set_polling_rate(self, hz: int) -> None:
         level = POLLING_RATES[_check(hz, POLLING_RATES, "polling rate")]
         self.update_head(lambda d: d.__setitem__(1, level))
 
-    def set_low_latency(self, on):
+    def set_low_latency(self, on: bool) -> None:
         self.update_head(lambda d: d.__setitem__(3, 3 if on else 1))
 
-    def set_win_lock(self, on):
+    def set_win_lock(self, on: bool) -> None:
         self._patch([1], lambda d: d.__setitem__(15, 1 if on else 0))
 
-    def set_sleep_timer(self, seconds):
+    def set_sleep_timer(self, seconds: int) -> None:
         """Seconds of inactivity before the keyboard sleeps, from SLEEP_TIMES; 0 = never."""
         level = SLEEP_TIMES[_check(seconds, SLEEP_TIMES, "sleep timer")]
         self._patch([1], lambda d: d.__setitem__(24, level))
 
-    def set_effect_brightness(self, effect, level):
+    def set_effect_brightness(self, effect: int, level: int) -> None:
         o = _effect_offset(effect)
         _check(level, LEVELS, "brightness")
         self._patch([o // 14], lambda d: d.__setitem__(o, level))
 
-    def set_effect_speed(self, effect, level):
+    def set_effect_speed(self, effect: int, level: int) -> None:
         o = _effect_offset(effect) + 1
         _check(level, LEVELS, "speed")
         self._patch([o // 14], lambda d: d.__setitem__(o, level << 4 | d[o] & 0x0F))
 
-    def set_effect_multicolor(self, effect, on):
+    def set_effect_multicolor(self, effect: int, on: bool) -> None:
         """Built-in colors (True) or the effect's own single color (False), like the driver's default color switch."""
         o = _effect_offset(effect) + 1
         self._patch([o // 14], lambda d: d.__setitem__(o, d[o] & 0xF0 | (7 if on else 0)))
@@ -490,12 +526,12 @@ class _Device:
             raise AulaError("could not read the color table")
         return data
 
-    def get_effect_color(self, effect):
+    def get_effect_color(self, effect: int) -> Rgb:
         """(r, g, b) of an effect's own color, shown when set_effect_multicolor(effect, False). Not over Bluetooth."""
         o = _color_offset(effect)
         return tuple(self._color_table()[o : o + 3])
 
-    def set_effect_color(self, effect, rgb):
+    def set_effect_color(self, effect: int, rgb: Sequence[int]) -> None:
         """Set an effect's own color; it shows once set_effect_multicolor(effect, False). Not over Bluetooth."""
         o = _color_offset(effect)
         rgb = _rgb(rgb)
@@ -504,14 +540,14 @@ class _Device:
         if not self.set_color_table(data):
             raise AulaError("write failed or read-back differs")
 
-    def get_key_colors(self):
+    def get_key_colors(self) -> dict[str, Rgb]:
         """{key name: (r, g, b)} for the 80 keys in KEYS, as the custom effect (277) shows them. Not over Bluetooth."""
         planes = self.get_key_planes()
         if not planes:
             raise AulaError("could not read the per-key colors")
         return {n: (planes[p - 8], planes[126 + p - 8], planes[252 + p - 8]) for n, (_, p) in KEYS.items()}
 
-    def set_key_colors(self, colors):
+    def set_key_colors(self, colors: dict[str, Sequence[int]]) -> None:
         """Set the custom effect's color of the keys in {key name: (r, g, b)}; the others keep theirs.
         The colors show with set_light_effect(277). Not over Bluetooth (use fill() there)."""
         planes = self.get_key_planes()
@@ -522,10 +558,10 @@ class _Device:
         if not self.set_key_planes(planes):
             raise AulaError("write failed or read-back differs")
 
-    def set_key_color(self, name, rgb):
+    def set_key_color(self, name: str, rgb: Sequence[int]) -> None:
         self.set_key_colors({name: rgb})
 
-    def fill(self, rgb):
+    def fill(self, rgb: Sequence[int]) -> None:
         """Set every key of the custom effect to one color. Only writes, so it works over Bluetooth too."""
         planes = [0] * 378  # positions without a key stay 0, like the driver writes them
         for name in KEYS:
@@ -539,12 +575,12 @@ class _Device:
             raise AulaError("could not read the keymap")
         return data
 
-    def keymap(self, layer):
+    def keymap(self, layer: int) -> dict[str, str]:
         """{key name: value name} of a layer (0 default, 1 Fn1, 2 Fn2) for the 80 keys in KEYS. Not over Bluetooth."""
         data = self._keymap(layer)
         return {n: key_name(int.from_bytes(bytes(data[p - 8 : p - 4]), "big")) for n, (p, _) in KEYS.items()}
 
-    def remap(self, layer, key, value):
+    def remap(self, layer: int, key: str, value: int | str) -> None:
         """Make `key` (a name from KEYS) send `value` on a layer: a name such as "B", "LCTRL+C", "MUTE",
         "MOUSE_LEFT", a macro_key(), or a raw 4-byte value. Writes the whole layer. Not over Bluetooth."""
         if key not in KEYS:
@@ -556,37 +592,37 @@ class _Device:
         if not self.set_keymap(layer, data):
             raise AulaError("write failed or read-back differs")
 
-    def reset_layer(self, layer):
+    def reset_layer(self, layer: int) -> None:
         """Write the factory keymap of a layer (DEFAULT_KEYMAP). Only writes, so it works over Bluetooth too."""
         if not self.set_keymap(layer, _keymap_bytes(layer)):
             raise AulaError("write failed or read-back differs")
 
-    def macros(self):
+    def macros(self) -> list[Macro]:
         """The macro table as [(name, [(key, action, delay_ms), ...]), ...]; slot k is item k. Over 2.4G only."""
         data = self.get_macro_table()
         if data is None:
             raise AulaError("could not read the macro table")
         return decode_macros(data)
 
-    def set_macros(self, macros):
+    def set_macros(self, macros: Sequence[tuple[str, Sequence[MacroEvent]]]) -> None:
         """Write the whole macro table, replacing every macro on the keyboard: item k plays from slot k
         (assign_macro(..., k)). Items: (name, [(key, "down" or "up", delay_ms), ...]). set_macros([]) clears it."""
         if not self.set_macro_table(encode_macros(macros)):
             raise AulaError("write failed or read-back differs")
 
-    def assign_macro(self, layer, key, slot, mode="circle", count=1):
+    def assign_macro(self, layer: int, key: str, slot: int, mode: str = "circle", count: int = 1) -> None:
         """Make `key` play macro `slot` on a layer (see macro_key()). Writes the whole layer. Not over Bluetooth."""
         self.remap(layer, key, macro_key(slot, mode, count))
 
-    def set_light_effect(self, code):
+    def set_light_effect(self, code: int) -> None:
         if code not in EFFECTS:
             raise ValueError(f"effect {code} is not supported on the F75; valid codes: {sorted(EFFECTS)}")
         self.update_head(lambda d: d.__setitem__(slice(9, 11), [code >> 8, code & 0xFF]))
 
-    def set_mac_mode(self, on):
+    def set_mac_mode(self, on: bool) -> None:
         self.update_head(lambda d: d.__setitem__(0, 1 if on else 0))
 
-    def restore(self, data):
+    def restore(self, data: Sequence[int]) -> None:
         """Write a block previously returned by get_basic(), over any connection."""
         if not valid(data):
             raise AulaError("refusing to write a malformed settings block")
@@ -602,7 +638,7 @@ class Usb(_Device):
     name = "USB"
     CONNECTION = 0  # settings byte 14
 
-    def __init__(self, h):
+    def __init__(self, h: hid.device) -> None:
         self.h = h
 
     def _xfer(self, head, data=()):
@@ -613,7 +649,7 @@ class Usb(_Device):
         r = self.h.get_feature_report(self.REPORT_ID, self.LEN + 1)
         return r[1:] if r and r[0] == self.REPORT_ID else r
 
-    def battery_status(self):
+    def battery_status(self) -> tuple[int | None, int | None]:
         """(battery level in %, status byte)."""
         r = self._xfer([135, 0, 0, 1, 0, 2, 0])
         return r[7], r[8]
@@ -625,22 +661,23 @@ class Usb(_Device):
         self.h.send_feature_report([self.REPORT_ID] + p)
         return True
 
-    def get_basic(self):
+    def get_basic(self) -> list[int]:
         return self._xfer([132, 0, 0, 1, 0, 128])[7:135]
 
-    def head(self):
+    def head(self) -> list[int]:
         return self.get_basic()[:14]
 
-    def set_basic(self, data):
+    def set_basic(self, data: Sequence[int]) -> bool:
         self._xfer([4, 0, 0, 1, 0, 128], data)
         time.sleep(0.1)  # the official driver waits 100 ms after a write
         return self.get_basic() == data
 
-    def get_color_table(self):
-        # not verified: the driver reads the table at offset 0 of this reply, although its other USB reads skip a 7-byte header
+    def get_color_table(self) -> list[int]:
+        # not verified: the driver reads the table at offset 0 of this reply,
+        # although its other USB reads skip a 7-byte header
         return self._xfer([138, 0, 0, 1, 0, 128, 2])[7:519]
 
-    def set_color_table(self, data):
+    def set_color_table(self, data: Sequence[int]) -> bool:
         if len(data) != 512:
             raise ValueError("a color table read over USB has 512 bytes")
         self._xfer([10, 0, 0, 1, 0, 0, 2], data)
@@ -648,10 +685,10 @@ class Usb(_Device):
         return self.get_color_table() == list(data)
 
     # not verified: per-key headers from the driver (0x0180 = 384 bytes); it reads the planes at offset 7
-    def get_key_planes(self):
+    def get_key_planes(self) -> list[int]:
         return self._xfer([134, 0, 0, 1, 0, 128, 1])[7:385]
 
-    def set_key_planes(self, data):
+    def set_key_planes(self, data: Sequence[int]) -> bool:
         if len(data) != 378:
             raise ValueError("per-key colors are 378 bytes (3 planes of 126)")
         self._xfer([6, 0, 0, 1, 0, 128, 1], data)
@@ -659,19 +696,19 @@ class Usb(_Device):
         return self.get_key_planes() == list(data)
 
     # not verified: keymap headers from the driver (0x01F8 = 504 bytes, layer in byte 1); it reads from offset 7
-    def get_keymap(self, layer):
+    def get_keymap(self, layer: int) -> list[int]:
         return self._xfer([131, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1])[7:511]
 
-    def set_keymap(self, layer, data):
+    def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
         data = _keymap_data(data)
         self._xfer([3, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1], data)
         time.sleep(0.1)
         return self.get_keymap(layer) == data[:504]
 
-    def get_macro_table(self):
+    def get_macro_table(self) -> list[int] | None:
         raise AulaError("macro reads are not known over USB; use the 2.4G dongle")
 
-    def set_macro_table(self, data):
+    def set_macro_table(self, data: Sequence[int]) -> bool:
         # not verified: header from the driver, [5, 0, 0, pages, page, length (16-bit LE)]; no read-back over USB
         pages = _macro_pages(data)
         for i, page in enumerate(pages):
@@ -686,7 +723,7 @@ class Ble(_Device):
     name = "Bluetooth"
     CONNECTION = 2
 
-    def __init__(self, h):
+    def __init__(self, h: hid.device) -> None:
         self.h = h
         self._notes = []  # unsolicited 0x0A frames seen by any read, for notification()
 
@@ -720,12 +757,12 @@ class Ble(_Device):
                     got[r[2]] = r[4:-1]
         return got
 
-    def battery_status(self):
+    def battery_status(self) -> tuple[int | None, int | None]:
         """(battery level in %, status byte), or (None, None) if the keyboard does not answer."""
         got = self._frames([74, 0, 0, 0], 74, 1, 5)
         return (got[0][0], got[0][1]) if got else (None, None)
 
-    def notification(self, timeout=1.0):
+    def notification(self, timeout: float = 1.0) -> dict | None:
         """Next unsolicited 0x0A frame, decoded: {"type": "online", "online": bool} (keyboard connected to the
         dongle or not, the only type the driver handles), {"type": "battery", "level": %, "status": byte},
         or {"type": n, "data": [...]} for others. None if nothing arrives within `timeout` seconds."""
@@ -751,47 +788,47 @@ class Ble(_Device):
                 return True
         return False
 
-    def head(self):
+    def head(self) -> list[int] | None:
         got = self._frames([68, 1, 0, 16], 68, 10, 0.1)  # frame 0 always arrives
         if 0 not in got:
             got = {0: self._frames([68, 1, 0, 16], 68, 10, 10).get(0)}
         return got[0]
 
-    def get_basic(self):
+    def get_basic(self) -> list[int] | None:
         # The firmware drops most frames of long replies over BLE: a full read can take minutes.
         raise AulaError("full settings reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
-    def get_color_table(self):
+    def get_color_table(self) -> list[int] | None:
         raise AulaError("color table reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
-    def set_color_table(self, data):
+    def set_color_table(self, data: Sequence[int]) -> bool:
         """Write a color table (512 bytes, or the 490 a wireless read returns). Write only over Bluetooth."""
         if len(data) not in (490, 512):
             raise ValueError("a color table has 512 bytes (490 when read over 2.4G)")
         # Always the whole table, like the driver: the keyboard does not keep the bytes a shorter transfer leaves out.
         return self._send_frames(9, list(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else list(data))
 
-    def get_key_planes(self):
+    def get_key_planes(self) -> list[int] | None:
         raise AulaError("per-key color reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
-    def set_key_planes(self, data):
+    def set_key_planes(self, data: Sequence[int]) -> bool:
         """Write the per-key colors (378 bytes: planes R, G, B of 126). Write only over Bluetooth."""
         if len(data) != 378:
             raise ValueError("per-key colors are 378 bytes (3 planes of 126)")
         # Padded to 512 bytes (37 frames), like the driver.
         return self._send_frames(2, list(data) + [0] * 134)
 
-    def get_keymap(self, layer):
+    def get_keymap(self, layer: int) -> list[int] | None:
         raise AulaError("keymap reads are not supported over Bluetooth; use USB or the 2.4G dongle")
 
-    def set_keymap(self, layer, data):
+    def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
         """Write a keymap layer (504 bytes, or 512 with the end marker). Write only over Bluetooth."""
         return self._send_frames(1, _keymap_data(data), flag=_check(layer, LAYERS, "layer"))
 
-    def get_macro_table(self):
+    def get_macro_table(self) -> list[int] | None:
         raise AulaError("macro reads are not supported over Bluetooth; use the 2.4G dongle")
 
-    def set_macro_table(self, data):
+    def set_macro_table(self, data: Sequence[int]) -> bool:
         """Write the macro table (encode_macros()) in 512-byte pages, the page number in the length byte's flag."""
         return all(self._send_frames(3, page, flag=i) for i, page in enumerate(_macro_pages(data)))
 
@@ -819,7 +856,7 @@ class Ble(_Device):
                 return False
         return True
 
-    def set_basic(self, data):
+    def set_basic(self, data: Sequence[int]) -> bool:
         if not self._send_frames(4, data):
             return False
         time.sleep(0.5)
@@ -870,47 +907,47 @@ class Dongle(Ble):
     _patch = _Device._patch
     _write_head = _Device._write_head
 
-    def get_basic(self, timeout=5):
+    def get_basic(self, timeout: float = 5) -> list[int] | None:
         got = self._frames([68, 1, 0, 16], 68, 10, timeout)
         return [b for i in range(10) for b in got[i]][:128] if len(got) == 10 else None
 
-    def get_color_table(self, timeout=5):
+    def get_color_table(self, timeout: float = 5) -> list[int] | None:
         got = self._frames([73, 1, 0, 16], 73, 35, timeout)
         while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
             pass
         return [b for i in range(35) for b in got[i]] if len(got) == 35 else None
 
-    def set_color_table(self, data):
+    def set_color_table(self, data: Sequence[int]) -> bool:
         if not super().set_color_table(data):
             return False
         time.sleep(0.3)
         return self.get_color_table() == list(data[:490])
 
-    def get_key_planes(self, timeout=5):
+    def get_key_planes(self, timeout: float = 5) -> list[int] | None:
         got = self._frames([66, 1, 0, 0], 66, 27, timeout)
         while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
             pass
         return [b for i in range(27) for b in got[i]] if len(got) == 27 else None
 
-    def set_key_planes(self, data):
+    def set_key_planes(self, data: Sequence[int]) -> bool:
         if not super().set_key_planes(data):
             return False
         time.sleep(0.3)
         return self.get_key_planes() == list(data)
 
-    def get_keymap(self, layer, timeout=5):
+    def get_keymap(self, layer: int, timeout: float = 5) -> list[int] | None:
         got = self._frames([65, 1, 0, _check(layer, LAYERS, "layer") << 4], 65, 36, timeout)
         while self._read(50):  # let the rest of the reply pass: a write sent during it is ignored
             pass
         return [b for i in range(36) for b in got[i]] if len(got) == 36 else None
 
-    def set_keymap(self, layer, data):
+    def set_keymap(self, layer: int, data: Sequence[int]) -> bool:
         if not super().set_keymap(layer, data):
             return False
         time.sleep(0.3)
         return self.get_keymap(layer) == list(data[:504])
 
-    def get_macro_table(self, timeout=5):
+    def get_macro_table(self, timeout: float = 5) -> list[int] | None:
         """The macro table in whole 512-byte pages (0x43, not used by the driver: 37 frames per page)."""
         data = []
         while True:
@@ -924,7 +961,7 @@ class Dongle(Ble):
             if end <= len(data) or len(data) >= 512 * MACRO_PAGES:
                 return data
 
-    def set_macro_table(self, data):
+    def set_macro_table(self, data: Sequence[int]) -> bool:
         if not super().set_macro_table(data):
             return False
         time.sleep(0.3)
@@ -932,7 +969,7 @@ class Dongle(Ble):
         return self.get_macro_table() == [b for p in pages for b in p]
 
 
-def connect():
+def connect() -> "Usb | Dongle | Ble":
     """Open the keyboard over USB, then the 2.4G dongle, then Bluetooth."""
     for cls in (Usb, Dongle, Ble):
         h = _open(cls.VID, cls.PID, cls.USAGE_PAGE)
