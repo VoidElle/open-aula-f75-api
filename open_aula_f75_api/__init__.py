@@ -881,9 +881,10 @@ class Ble(_Device):
                 t = time.time() + quiet
         return got
 
-    def uuid(self, timeout: float = 5) -> int | None:
-        """The device UUID (F75_UUID on the F75), or None if the keyboard does not answer: cmd 0x05, one frame."""
-        got = self._frames([5, 1, 0, 0], 5, 1, timeout)
+    def uuid(self, timeout: float | None = None) -> int | None:
+        """The device UUID (F75_UUID on the F75), or None if the keyboard does not answer within `timeout` seconds
+        (default 5): cmd 0x05, one frame."""
+        got = self._frames([5, 1, 0, 0], 5, 1, 5 if timeout is None else timeout)
         return int.from_bytes(bytes(got[0][:6]), "big") if got else None
 
     def battery_status(self) -> tuple[int | None, int | None]:

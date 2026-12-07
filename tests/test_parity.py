@@ -283,12 +283,7 @@ def test_same_public_methods(cls):
     assert set(public(cls)) == set(public(aula.Usb))
 
 
-UUID_DEFAULT = pytest.mark.xfail(strict=True, reason="uuid(timeout) defaults to 5 (float) on Dongle/Ble but to None "
-                                 "(float | None) on Usb: same call, same effect, different signature")
-
-
 @pytest.mark.parametrize("cls", CLASSES[1:])
-@pytest.mark.parametrize("method", [pytest.param(m, marks=UUID_DEFAULT) if m == "uuid" else m
-                                    for m in sorted(public(aula.Usb))])
+@pytest.mark.parametrize("method", sorted(public(aula.Usb)))
 def test_same_signatures(cls, method):
     assert public(cls)[method] == public(aula.Usb)[method]
