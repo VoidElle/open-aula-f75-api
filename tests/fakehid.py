@@ -118,7 +118,9 @@ class FakeWireless(FakeHid):
 
 
 class FakeUsb(FakeHid):
-    """The keyboard over USB: feature report 6, 7-byte header + data, as Usb._xfer sends it."""
+    """The keyboard over USB: feature report 6, 7-byte header + data, as Usb._xfer sends it. Like the keyboard, a read
+    reply is the report id, the request header, then only the bytes asked for (header bytes 5-6, LE, at most 512);
+    a write leaves the reply as it was (no echo)."""
 
     def __init__(self):
         super().__init__()
@@ -131,9 +133,10 @@ class FakeUsb(FakeHid):
         reads = {0x84: lambda: m["settings"], 0x8A: lambda: m["colors"], 0x86: lambda: m["planes"],
                  0x83: lambda: m["keymap"][p[1]], 0x87: lambda: [100, 1]}
         writes = {0x04: ("settings", 128), 0x0A: ("colors", 512), 0x06: ("planes", 378)}
-        reply = []
         if p[0] in reads:
-            reply = list(reads[p[0]]())
+            n = min(p[5] | p[6] << 8, 512)
+            reply = list(reads[p[0]]())[:n]
+            self.feature = [6] + p[:7] + reply + [0] * (n - len(reply))
         elif p[0] in writes:
             name, n = writes[p[0]]
             m[name] = p[7 : 7 + n]
@@ -141,4 +144,3 @@ class FakeUsb(FakeHid):
             m["keymap"][p[1]] = p[7:511]
         elif p[0] == 0x05:
             m["macros"][512 * p[4] : 512 * p[4] + 512] = p[7:519]
-        self.feature = [6] + p[:7] + reply + [0] * (512 - len(reply))

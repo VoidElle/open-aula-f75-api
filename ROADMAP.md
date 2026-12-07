@@ -4,7 +4,7 @@ Goal: a complete Python API for every feature of the AULA F75 that the official 
 
 The feature list comes from the official AULA web driver (see [docs/protocol.md](docs/protocol.md)). Each item is checked once it works and was verified on a real keyboard over at least one connection; the parts not verified yet are listed as open items under [Verification](#verification).
 
-**Connections:** 2.4G can read and write everything the library supports. USB reads and writes the settings, per-key colors and keymap, writes macros without a read-back, and refuses the color table. Bluetooth loses most frames of long replies, so over Bluetooth a full settings read is not practical; single 14-byte frames can be read (some only after many requests) and written. The *BLE* notes say what each feature can do over Bluetooth.
+**Connections:** 2.4G can read and write everything the library supports. USB reads and writes the settings, color table, per-key colors and keymap (verified on the keyboard), and writes macros without a read-back. Bluetooth loses most frames of long replies, so over Bluetooth a full settings read is not practical; single 14-byte frames can be read (some only after many requests) and written. The *BLE* notes say what each feature can do over Bluetooth.
 
 ## Done
 
@@ -28,7 +28,7 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
   | Typed model | — | `Settings` dataclass, parsed from and written back to the block | `settings()`, `set_settings(s)` | No (needs a full read) |
 
   Finding: a write transfer can target a later frame on its own. Frame k sent alone as the last frame of a (k+1)-frame transfer (`04 (k+1) k 0E` + 14 bytes) updates only bytes 14k–14k+13, but only while the last transfer the keyboard received was a settings write (see the effect colors finding below). Over Bluetooth each setter reads and writes only the frame that holds its field (untested there); frames 1–3 and 6 arrive rarely, so some may take a minute. It refuses after any non-settings write of the same session and checks the end marker of the stored block afterwards; a non-settings write left by an earlier session cannot be detected beforehand. Over 2.4G the setters now write the whole block.
-- [x] Effect colors (verified over 2.4G; refused over USB, where the driver's read offset is ambiguous):
+- [x] Effect colors (verified over 2.4G and USB):
 
   | Feature | Command | Method | BLE |
   |---|---|---|---|
@@ -38,7 +38,7 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
   | Own color vs. built-in colors | low nibble of the speed byte: `0` own color, `7` built-in | `set_effect_multicolor(effect, on)` | Write |
 
   Findings: the table holds 7 RGB presets per effect (red, green, blue, yellow, magenta, cyan, white), effect k at bytes 21k–21k+20. The driver's own color is the first preset, and it writes flag `0` to show it. The keyboard's own shortcuts stored flags `4` and `6`, so flags 0–6 probably pick one of the 7 presets (not checked visually). A one-frame cmd `09` write does **not** keep the other bytes: the keyboard stored a table made of the settings block, zeros and the frame sent, so color writes always send the whole table. After a color table write, a one-frame settings write stored a stale settings block (the same one each time) instead of patching the current one. A settings read in between did not help; a full settings write did. So the 2.4G setters now write whole blocks, and over Bluetooth the setters should not follow a color table write until a full settings write (`restore()`).
-- [x] Per-key RGB (verified over 2.4G; USB implemented from the driver, not verified):
+- [x] Per-key RGB (verified over 2.4G and USB):
 
   | Feature | Command | Method | BLE |
   |---|---|---|---|
@@ -49,7 +49,7 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
   Findings: the colors are three 126-byte planes R, G, B; the key with light position p sits at p − 8 in each. For every key, keymap position = 4 × light position − 24. The driver's layout has two wrong entries (`0` and `' "`), corrected from the keyboard's own keymap. A one-frame cmd `02` write keeps the other bytes only when the last write was also a per-key write: after a settings or color table write, the keyboard stored that data around the frame. So the firmware keeps the last write transfer in one buffer and patches one-frame writes into it, which also explains the stale settings block: a one-frame settings write right after a per-key write changed 12 bytes of the settings block, as after a color table write. Full settings writes after a per-key write keep the block intact, so the 2.4G setters are safe; over Bluetooth, write the whole block with `restore()` first. The knob (light position 92, no light) is not in `KEYS`.
 
-- [x] Keymap (verified over 2.4G; USB implemented from the driver, not verified):
+- [x] Keymap (verified over 2.4G and USB):
 
   | Feature | Command | Method | BLE |
   |---|---|---|---|
@@ -96,8 +96,9 @@ The feature list comes from the official AULA web driver (see [docs/protocol.md]
 
 ## Verification
 
-- [ ] USB: per-key colors, keymap and macro writes on a keyboard (the commands come from the driver; macros have no USB read-back)
-- [ ] USB: the color table offset (the driver writes it at offset 7 and reads it 7 bytes off); refused until tested
+- [x] USB: reply format (a read echoes the 7-byte header, then only the bytes asked for; writes get no echo), settings, per-key colors, keymap and color table reads match the 2.4G reads byte for byte; settings, per-key, keymap (Fn2) and effect color writes read back and restored; `backup_restore.py` backup and restore
+- [x] USB: the color table sits at offset 7 of the read reply and of the write (the driver's USB read is 7 bytes off)
+- [ ] USB: macro writes (a macro was written and cleared without error, but no USB read is known, so not read back)
 - [ ] Bluetooth: every setter, `restore()`, `fill()`, `reset_layer()` and macro writes on a keyboard (the single-frame mechanism was checked over 2.4G)
 - [ ] Macro playback: modes and delays (writes and read-back verified over 2.4G, no macro played)
 - [ ] Battery status byte: meaning of its values (`1` seen at 100 %)

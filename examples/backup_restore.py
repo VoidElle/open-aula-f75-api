@@ -1,7 +1,7 @@
 """Save everything readable to a JSON file, or write it back.
 
 Usage: python backup_restore.py backup|restore [file]   (default file: backup.json)
-A backup saves the settings block, and what the connection can read of the color table (2.4G), the per-key colors,
+A backup saves the settings block, and the color table, the per-key colors,
 the 3 keymap layers and the macro table (2.4G). Back up over USB or the 2.4G dongle: Bluetooth cannot read them.
 A restore writes back every part the file holds, over any connection (USB, 2.4G or Bluetooth), the settings block
 last; parts the connection cannot write are skipped with a message. Backups made by older versions (settings only)

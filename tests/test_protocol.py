@@ -242,16 +242,15 @@ def test_fake_one_frame_write_patches_the_last_write_buffer():
 # Color table
 
 
-def test_usb_color_table_refuses():
+def test_usb_color_table_offset():
     kb = usb()
-    for call in (kb.get_color_table, lambda: kb.set_color_table([0] * 512), lambda: kb.get_effect_color(1),
-                 lambda: kb.set_effect_color(1, (1, 2, 3))):
-        with pytest.raises(aula.AulaError, match="USB"):
-            call()
-    assert not [f for f in kb.h.features if f[1] in (0x0A, 0x8A)]
+    assert kb.get_color_table() == [i % 256 for i in range(512)]  # the whole table, from offset 7 of the reply
+    kb.set_color_table([1] * 490)
+    assert kb.h.features[-2][:8] == [6, 0x0A, 0, 0, 1, 0, 0, 2]  # the write, then the read-back
+    assert kb.h.mem["colors"] == [1] * 490 + aula.COLOR_TABLE_TAIL
 
 
-@pytest.mark.parametrize("make", [dongle])
+@pytest.mark.parametrize("make", [usb, dongle])
 def test_effect_colors(make):
     kb = make()
     assert kb.get_effect_color(1) == (21, 22, 23)  # effect k at 21k

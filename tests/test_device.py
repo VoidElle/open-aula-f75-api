@@ -49,14 +49,12 @@ def test_notifications_are_bounded():
 
 
 def test_usb_battery_status():
-    reply = [6] + [0] * 519
-    reply[1:8] = [0x87, 0, 0, 1, 0, 2, 0]
-    reply[8:10] = [57, 1]
+    reply = [6, 0x87, 0, 0, 1, 0, 2, 0, 57, 1]  # like the keyboard: header echo, then only the 2 bytes asked for
     kb = aula.Usb(FakeHid(feature=reply))
     assert kb.battery_status() == (57, 1) and kb.battery() == 57
 
 
-@pytest.mark.parametrize("reply", [None, [], [6, 0x87, 0, 0, 1, 0, 2, 0, 57, 1], [6, 0x84] + [0] * 518])
+@pytest.mark.parametrize("reply", [None, [], [6, 0x87, 0, 0, 1, 0, 2, 0, 57], [6, 0x84, 0, 0, 1, 0, 2, 0, 57, 1]])
 def test_usb_refuses_short_or_mismatched_replies(reply):
     kb = aula.Usb(FakeHid(feature=reply))
     with pytest.raises(aula.AulaError):

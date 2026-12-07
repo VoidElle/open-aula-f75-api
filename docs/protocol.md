@@ -16,7 +16,7 @@ On macOS, hidapi seizes devices by default, and opening the keyboard then fails 
 
 ## USB framing
 
-Each request is a 519-byte feature report: a 7-byte header followed by data. The answer is read back with a get-feature on the same report ID, and the payload starts at offset 7.
+Each request is a 519-byte feature report: a 7-byte header followed by data. The answer to a read is read back with a get-feature on the same report ID: it echoes the 7-byte header, then carries only the bytes the header asks for (header bytes 5–6, 16-bit LE, at most 512), so the reply length depends on the command (on macOS hidapi returns 1 + 7 + 128 bytes for a settings read, 1 + 7 + 2 for the battery). A write gets no echo: a get-feature after it returns unrelated bytes, so the library reads nothing after a write and checks it by reading the data back (verified on the test keyboard over USB).
 
 | Command | Header | Answer at offset 7 |
 |---|---|---|
@@ -24,13 +24,13 @@ Each request is a 519-byte feature report: a 7-byte header followed by data. The
 | Read battery | `87 00 00 01 00 02 00` | level (%), status (see [Battery](#battery)) |
 | Read settings | `84 00 00 01 00 80` | 128-byte settings block |
 | Write settings | `04 00 00 01 00 80` + block at offset 7 | — |
-| Read effect colors | `8A 00 00 01 00 80 02` | 512-byte color table (offset ambiguous, refused by the library, see below) |
-| Write effect colors | `0A 00 00 01 00 00 02` + table at offset 7 | — (refused by the library, see below) |
-| Read per-key colors | `86 00 00 01 00 80 01` | 378 bytes, planes R, G, B (not verified) |
+| Read effect colors | `8A 00 00 01 00 80 02` | 512-byte color table (the whole table, bytes 490–511 included) |
+| Write effect colors | `0A 00 00 01 00 00 02` + table at offset 7 | — |
+| Read per-key colors | `86 00 00 01 00 80 01` | 378 bytes, planes R, G, B, then 6 zero bytes |
 | Write per-key colors | `06 00 00 01 00 80 01` + planes at offset 7 | — |
-| Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes (not verified) |
+| Read keymap | `83 <layer> 00 01 00 F8 01` | 504 bytes |
 | Write keymap | `03 <layer> 00 01 00 F8 01` + 512 bytes at offset 7 | — |
-| Write macro table | `05 00 00 <pages> <page> <length, 16-bit LE>` + page at offset 7, one report per 512-byte page | — (not verified) |
+| Write macro table | `05 00 00 <pages> <page> <length, 16-bit LE>` + page at offset 7, one report per 512-byte page | — (no USB read is known, so not read back) |
 | Factory reset | `11 <mode> 00 01 00 01 00` | none: the driver reads no answer (see [Factory reset](#factory-reset)) |
 
 The driver waits 100 ms after a write. A full read or write takes about 20 ms.
@@ -91,7 +91,7 @@ A write sent while the keyboard is still sending the frames of a read reply is i
 
 ## Battery
 
-The battery reply carries two bytes: the level in % and a status byte (wireless: data bytes 0 and 1 of the `4A` reply; USB: bytes 7 and 8). The driver stores the status as `battery_status` but never decodes or shows it for this keyboard (for other mice it reads bit 7 of the level as "charging", which does not apply here: the level byte was `0x64`). The test keyboard reported `64 01`, level 100 and status `1`, over the 2.4G dongle, with no USB data connection to the computer. The meaning of the values (probably charging or full) is not known.
+The battery reply carries two bytes: the level in % and a status byte (wireless: data bytes 0 and 1 of the `4A` reply; USB: bytes 7 and 8). The driver stores the status as `battery_status` but never decodes or shows it for this keyboard (for other mice it reads bit 7 of the level as "charging", which does not apply here: the level byte was `0x64`). The test keyboard reported `64 01`, level 100 and status `1`, over the 2.4G dongle, with no USB data connection to the computer. Over USB, with the cable connected, the same keyboard reported level `0` and status `0x10` (`00 10`). The meaning of the values (probably charging or full) is not known.
 
 ## Notifications
 
@@ -149,11 +149,11 @@ A one-frame write (`09 02 01 0E` + bytes 14–27) does not keep the other bytes:
 
 The color flag in the low nibble of an effect's speed byte selects what the effect shows: `7` its built-in colors, `0` its own color (the driver writes only these two). The keyboard's own shortcuts stored `4` and `6`, so `0`–`6` probably pick one of the 7 presets (not checked visually).
 
-Over USB, the driver's `get_light_color` returns the reply whole (only the report ID removed), while its other USB reads (`get_basic_info`, `get_custom_light`, `get_keys`, `get_battery`) remove the 7-byte header first. Its store then reads the color of effect k at `reply[offset_color - 7]` = `reply[21k]`, the same index it uses for the wireless reply, which has no header. Its write puts the color at report offset `offset_color` = 21k + 7, that is table byte 21k. So either the USB read reply has no header (unlike every other USB reply) or the driver reads each color 7 bytes early over USB. The two cannot be told apart without a USB test, and a read-modify-write with the wrong offset would shift the whole table by 7 bytes, so the library refuses color table reads and writes over USB (`AulaError`).
+Over USB the read reply holds the whole 512-byte table at offset 7, after the echoed header, like every other USB read: on the test keyboard its bytes 0–489 matched the 2.4G read byte for byte, and bytes 490–511 held the driver's tail (`5A A5` at 506–507). The driver writes the table at report offset 7 too (`set_light_color` puts the color of effect k at report offset `offset_color` = 21k + 7, table byte 21k). Its USB read is wrong: `get_light_color` returns the reply without removing the header, and its store reads effect k at `reply[offset_color - 7]` = `reply[21k]`, 7 bytes early. The library reads and writes the table at offset 7 (an effect color write over USB changed exactly table bytes 21k–21k+2 and was restored).
 
 ## Per-key colors
 
-The custom effect (`277`) shows one color per key, stored as 378 bytes: three 126-byte planes R, G, B. The key with light position p (from the key table below) has its color at bytes p − 8, 126 + p − 8 and 252 + p − 8. Wireless reads return 27 frames (378 bytes). The driver writes 512 bytes over wireless (37 frames, zeros after byte 377) and zeros for every position without a key, and reads the USB reply from offset 7. The USB headers ask for `0x0180` (384) bytes. Not verified on a USB connection.
+The custom effect (`277`) shows one color per key, stored as 378 bytes: three 126-byte planes R, G, B. The key with light position p (from the key table below) has its color at bytes p − 8, 126 + p − 8 and 252 + p − 8. Wireless reads return 27 frames (378 bytes). The driver writes 512 bytes over wireless (37 frames, zeros after byte 377) and zeros for every position without a key, and reads the USB reply from offset 7. The USB headers ask for `0x0180` (384) bytes; the reply holds the 378 bytes, then 6 zeros. Verified over USB: reads match the 2.4G reads, and a write was read back.
 
 The keys' own colors survive a change of effect: the test keyboard had ESC, WASD and the arrows in blue while it showed effect 1.
 
@@ -167,7 +167,7 @@ Two entries of the driver's layout are wrong: `0` has position 360 (that of End)
 
 ## Keymap
 
-Three layers: `0` default, `1` Fn1, `2` Fn2. Each holds 4 bytes per key, big endian, the key with keymap position p (from the key table) at bytes p − 8 to p − 5. Reads return 504 bytes, over USB (`0x01F8` in the header, layer in byte 1) and wireless (36 frames). Writes send 512 bytes: the layer, zeros for every position without a key, and `5A A5` at bytes 510–511. Over wireless the layer goes in the high nibble of the `len` byte of every frame (`01 25 00 2E` … for layer 2). The USB commands come from the driver and are not verified.
+Three layers: `0` default, `1` Fn1, `2` Fn2. Each holds 4 bytes per key, big endian, the key with keymap position p (from the key table) at bytes p − 8 to p − 5. Reads return 504 bytes, over USB (`0x01F8` in the header, layer in byte 1) and wireless (36 frames). Writes send 512 bytes: the layer, zeros for every position without a key, and `5A A5` at bytes 510–511. Over wireless the layer goes in the high nibble of the `len` byte of every frame (`01 25 00 2E` … for layer 2). The USB commands were verified on the test keyboard: reads match the 2.4G reads byte for byte, and a write to layer 2 was read back.
 
 Key values (byte 0 is the type):
 

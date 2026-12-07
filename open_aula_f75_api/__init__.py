@@ -3,7 +3,8 @@
 
 Usage: import open_aula_f75_api as aula; with aula.connect() as kb: print(kb.info())
 
-USB  (0x258A:0x010C, "kb_by_v2_wired"):    feature report 6, 519-byte payload = 7-byte header + data.
+USB  (0x258A:0x010C, "kb_by_v2_wired"):    feature report 6, 519-byte payload = 7-byte header + data. A read reply
+     echoes the header, then only the bytes asked for; a write gets no echo.
 2.4G (0x3554:0xFA09, "kb_by_v2_wireless"): same framing as BLE below, without frame loss.
 BLE  (0x3554:0xFA07, "kb_by_v2_wireless"): report 0x13, 19 bytes = [cmd, total, index, len, 14 data, checksum],
      checksum = (0x13 + sum(bytes[0:18])) % 256. The firmware drops most frames of long replies over BLE,
@@ -21,8 +22,8 @@ Settings block (128 bytes, same layout on both): [0]=mac_mode [1]=polling [3]=lo
 [126:128]=0x5A 0xA5.
 
 Color table (512 bytes): 7 RGB presets (red, green, blue, yellow, magenta, cyan, white) per effect, effect k at
-[21k:21k+21]; the first preset is the effect's own color. Wireless reads return only the first 490 bytes.
-Over USB the driver's read offset is ambiguous, so the library refuses color table reads and writes there.
+[21k:21k+21]; the first preset is the effect's own color. Wireless reads return only the first 490 bytes,
+USB reads all 512 (at offset 7 of the reply, like every USB read).
 
 Per-key colors of the custom effect (378 bytes): three 126-byte planes R, G, B; the key with light position p
 has its color at [p-8], [126+p-8], [252+p-8].
@@ -653,9 +654,12 @@ class Usb(_Device):
         p[: len(head)] = head
         p[7 : 7 + len(data)] = data
         self.h.send_feature_report([self.REPORT_ID] + p)
+        if not head[0] & 0x80:  # writes get no echo (verified): they are checked by reading back
+            return []
         r = self.h.get_feature_report(self.REPORT_ID, self.LEN + 1)
-        # the reply echoes the request header (the driver checks it after a settings write)
-        if not r or len(r) != self.LEN + 1 or r[0] != self.REPORT_ID or r[1] != head[0]:
+        # a read reply echoes the 7-byte header, then only the data asked for (header bytes 5-6, LE, at most 512)
+        n = min(p[5] | p[6] << 8, self.LEN - 7)
+        if not r or len(r) < 8 + n or r[0] != self.REPORT_ID or list(r[1:8]) != p[:7]:
             raise AulaError(f"no valid USB reply to command 0x{head[0]:02X}")
         return list(r[1:])
 
@@ -684,16 +688,19 @@ class Usb(_Device):
         time.sleep(0.1)  # the official driver waits 100 ms after a write
         return self.get_basic() == list(data)
 
-    # The driver writes the table at offset 7 of the report, but returns this read's reply whole (header included)
-    # and takes the color of effect k from reply[21k], 7 bytes before where it writes it: one of the two is off by 7
-    # and it cannot be told which without a USB test, so the library refuses rather than shift the table.
+    # The whole 512-byte table sits at offset 7 of the read reply (verified against the 2.4G read) and of the write,
+    # as the driver's set_light_color writes it; the driver's USB read takes it 7 bytes early, a driver bug.
     def get_color_table(self) -> list[int]:
-        raise AulaError("color table reads are not verified over USB; use the 2.4G dongle")
+        return self._xfer([138, 0, 0, 1, 0, 128, 2])[7:519]
 
     def set_color_table(self, data: Sequence[int]) -> bool:
-        raise AulaError("color table writes are not verified over USB; use the 2.4G dongle")
+        if len(data) not in (490, 512):
+            raise ValueError("a color table has 512 bytes (490 when read over 2.4G)")
+        data = list(data[:490]) + COLOR_TABLE_TAIL if len(data) == 490 else list(data)
+        self._xfer([10, 0, 0, 1, 0, 0, 2], data)
+        time.sleep(0.1)
+        return self.get_color_table() == data
 
-    # not verified: per-key headers from the driver (0x0180 = 384 bytes); it reads the planes at offset 7
     def get_key_planes(self) -> list[int]:
         return self._xfer([134, 0, 0, 1, 0, 128, 1])[7:385]
 
@@ -704,7 +711,6 @@ class Usb(_Device):
         time.sleep(0.1)
         return self.get_key_planes() == list(data)
 
-    # not verified: keymap headers from the driver (0x01F8 = 504 bytes, layer in byte 1); it reads from offset 7
     def get_keymap(self, layer: int) -> list[int]:
         return self._xfer([131, _check(layer, LAYERS, "layer"), 0, 1, 0, 248, 1])[7:511]
 

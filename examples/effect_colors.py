@@ -1,8 +1,8 @@
 """Print the own color of every effect that has one, or set one.
 
-Usage: python effect_colors.py               print the colors (2.4G)
-       python effect_colors.py 1 255 0 0     set effect 1 to red and switch it to its own color (2.4G)
-Over USB the color table is refused (its read offset is not confirmed), over Bluetooth it cannot be read.
+Usage: python effect_colors.py               print the colors (USB or 2.4G)
+       python effect_colors.py 1 255 0 0     set effect 1 to red and switch it to its own color (USB or 2.4G)
+Over Bluetooth the color table cannot be read.
 """
 import os
 import sys
