@@ -160,6 +160,32 @@ class _Device:
         if not self.set_color_table(data):
             raise AulaError("write failed or read-back differs")
 
+    def set_color(self, rgb: Sequence[int], brightness: int | None = None) -> None:
+        """Light the whole keyboard in one color: the driver's "always on" effect with its own color. Two verified
+        writes: the color first, so the old color never shows, then effect, color flag and brightness in one block."""
+        rgb = _rgb(rgb)
+        if brightness is not None:
+            _check(brightness, BRIGHTNESS_LEVELS, "brightness")
+        o = _effect_offset(1)
+
+        def patch(d):
+            d[9:11] = [0, 1]
+            d[o + 1] &= 0xF0  # color flag 0: the effect's own color
+            if brightness is not None:
+                d[o] = brightness
+
+        self.set_effect_color(1, rgb)
+        self.update(patch)
+
+    def color(self) -> Rgb | None:
+        """(r, g, b) set by set_color(), or None when another effect, or "always on" in built-in colors, is shown."""
+        d = self.get_basic()
+        if not valid(d):
+            raise AulaError("could not read settings")
+        if d[9] * 256 + d[10] != 1 or d[_effect_offset(1) + 1] & 0x0F:
+            return None
+        return self.get_effect_color(1)
+
     def get_key_colors(self) -> dict[str, Rgb]:
         """{key name: (r, g, b)} for the 80 keys in KEYS, as the custom effect (277) shows them."""
         planes = self.get_key_planes()

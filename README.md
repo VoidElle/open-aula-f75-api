@@ -26,6 +26,7 @@ Python API library to read and change the settings of the **AULA F75** keyboard 
 - **Factory reset:** the driver's reset command, refused unless called with `confirm=True` (never tested on a keyboard).
 - **Light effect:** the 14 effects the official driver offers, plus off and custom (`aula.EFFECTS`).
 - **macOS mode:** the macOS key layout, on or off.
+- **One color:** the whole keyboard in one color, with `set_color()`.
 - **Effect colors:** the own color of each effect that has one (`aula.COLOR_EFFECTS`), read and written in the 512-byte color table.
 - **Per-key RGB:** the color of each of the 80 keys in the custom effect (`277`), by key name (`aula.KEYS`), or one color for all.
 - **Keymap:** what each of the 80 keys sends on the default, Fn1 and Fn2 layers, by name: basic keys, combinations with modifiers (`LCTRL+C`), media keys, mouse buttons, Fn, macro slots and raw values. Remap one key or reset a layer to the factory keymap.
@@ -77,8 +78,7 @@ with aula.connect() as kb:          # USB, then 2.4G dongle, then Bluetooth
     kb.set_mac_mode(True)
     kb.set_sleep_timer(600)         # seconds, see aula.SLEEP_TIMES
     kb.set_effect_brightness(3, 9)  # rainbow at full brightness (0-9)
-    kb.set_effect_color(1, (0, 128, 255))  # "always on" in light blue...
-    kb.set_effect_multicolor(1, False)     # ...instead of its built-in colors
+    kb.set_color((0, 128, 255))     # the whole keyboard in light blue ("always on" with its own color)
     kb.set_light_effect(277)               # show the custom effect
     kb.fill((0, 0, 40))                    # custom effect: every key dim blue...
     kb.set_key_colors({"W": (255, 0, 0), "A": (255, 0, 0), "S": (255, 0, 0), "D": (255, 0, 0)})  # ...WASD red

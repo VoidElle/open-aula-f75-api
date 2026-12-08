@@ -293,6 +293,31 @@ def test_effect_colors(make):
         kb.set_effect_color(1, (256, 0, 0))
 
 
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_set_color(make):
+    kb = make()
+    before = list(kb.h.mem["settings"])
+    kb.set_color((1, 2, 3), brightness=9)
+    assert kb.h.mem["colors"][21:24] == [1, 2, 3]
+    s = kb.h.mem["settings"]
+    assert s[9:11] == [0, 1] and s[58] == 9 and s[59] & 0x0F == 0 and s[59] >> 4 == before[59] >> 4  # speed kept
+    assert kb.color() == (1, 2, 3)
+    kb.set_light_effect(3)
+    assert kb.color() is None
+    kb.set_color((4, 5, 6))
+    assert kb.h.mem["settings"][58] == 9 and kb.color() == (4, 5, 6)  # brightness kept
+    kb.set_effect_multicolor(1, True)
+    assert kb.color() is None
+
+
+def test_set_color_refuses_before_writing():
+    kb = dongle()
+    for args in [((256, 0, 0),), ((1, 2, 3), 10)]:
+        with pytest.raises(ValueError):
+            kb.set_color(*args)
+    assert not kb.h.frames(4) and not kb.h.frames(9)
+
+
 def test_wireless_color_write_sends_the_whole_table():
     kb = dongle()
     kb.set_effect_color(1, (9, 9, 9))
@@ -503,7 +528,8 @@ F75_D = list((3298534884188).to_bytes(6, "big"))  # the driver's AULA_F75_D: sam
 
 WRITES = [
     lambda kb: kb.set_mac_mode(True), lambda kb: kb.restore(settings_block()),
-    lambda kb: kb.set_effect_color(1, (1, 2, 3)), lambda kb: kb.fill((1, 2, 3)), lambda kb: kb.remap(2, "A", "B"),
+    lambda kb: kb.set_effect_color(1, (1, 2, 3)), lambda kb: kb.set_color((1, 2, 3)), lambda kb: kb.fill((1, 2, 3)),
+    lambda kb: kb.remap(2, "A", "B"),
     lambda kb: kb.reset_layer(0), lambda kb: kb.set_macros([]), lambda kb: kb.assign_macro(1, "A", 0),
     lambda kb: kb.set_keymap(1, [0] * 504), lambda kb: kb.factory_reset(0, confirm=True),
 ]
