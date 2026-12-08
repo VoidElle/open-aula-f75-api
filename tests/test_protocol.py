@@ -112,6 +112,19 @@ def test_connect_order(monkeypatch):
         aula.connect()
 
 
+
+def test_connect_reports_a_device_it_cannot_open(monkeypatch):
+    class Refused:
+        def open_path(self, path):
+            raise OSError("open failed")
+
+    monkeypatch.setattr(aula.hid, "enumerate", lambda vid, pid: [{"usage_page": aula.Usb.USAGE_PAGE, "path": b"x"}]
+                        if pid == aula.Usb.PID else [])
+    monkeypatch.setattr(aula.hid, "device", Refused)
+    with pytest.raises(aula.AulaError, match="could not open"):
+        aula.connect()
+
+
 # Settings
 
 

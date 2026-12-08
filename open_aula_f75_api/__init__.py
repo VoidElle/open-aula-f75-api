@@ -117,7 +117,11 @@ def _open(vid: int, pid: int, usage_page: int) -> hid.device | None:
     for d in hid.enumerate(vid, pid):
         if d["usage_page"] == usage_page:
             h = hid.device()
-            h.open_path(d["path"])
+            try:
+                h.open_path(d["path"])
+            except OSError as e:
+                hint = " (on macOS, allow this Python in Input Monitoring)" if sys.platform == "darwin" else ""
+                raise AulaError(f"found the keyboard but could not open it: {e}{hint}") from e
             return h
     return None
 
@@ -125,8 +129,13 @@ def _open(vid: int, pid: int, usage_page: int) -> hid.device | None:
 def connect(check_model: bool = True) -> "Usb | Dongle | Ble":
     """Open the keyboard over USB, then the 2.4G dongle, then Bluetooth. Before the first write, the device UUID is
     checked against F75_UUID; check_model=False skips that check (for other F75 variants, at your own risk)."""
+    failure = None
     for cls in (Usb, Dongle, Ble):
-        h = _open(cls.VID, cls.PID, cls.USAGE_PAGE)
+        try:
+            h = _open(cls.VID, cls.PID, cls.USAGE_PAGE)
+        except AulaError as e:
+            failure = failure or e  # keep trying the other connections
+            continue
         if not h:
             continue
         kb = cls(h, check_model)
@@ -135,4 +144,4 @@ def connect(check_model: bool = True) -> "Usb | Dongle | Ble":
             kb.close()
             continue
         return kb
-    raise AulaError("AULA F75 not found (USB, 2.4G or Bluetooth)")
+    raise failure or AulaError("AULA F75 not found (USB, 2.4G or Bluetooth)")
