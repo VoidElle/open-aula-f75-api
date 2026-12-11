@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-aula-f75-api"
-version = "0.2.0"
+version = "0.3.0"
 description = "Read and change AULA F75 keyboard settings over USB, the 2.4G dongle or Bluetooth"
 readme = "README.md"
 requires-python = ">=3.10"
