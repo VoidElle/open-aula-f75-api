@@ -64,7 +64,7 @@ Members of the `open_aula_f75_api` package, imported as `aula` in these examples
 
 **Low-level reads and writes, the same on every connection.** The data getters (`get_basic()`, `get_color_table()`, `get_key_planes()`, `get_keymap()`, `get_macro_table()`, `uuid()`) take an optional `timeout` in seconds (`None` means `TIMEOUT`; USB answers at once and ignores it). They, `head()` and `battery_status()` return `None` (`(None, None)` for `battery_status()`) when the keyboard gives no complete, valid reply, over USB too. The raw setters (`set_basic()`, `set_color_table()`, `set_key_planes()`, `set_keymap()`, `set_macro_table()`) raise `ValueError` for data of the wrong size or with a value that is not an int 0–255, before anything is sent; they return `False` when the read-back differs (or a wireless frame is not acknowledged), and raise `AulaError` when a USB transfer fails (hidapi errors are wrapped). The high-level methods turn every `None` and `False` into `AulaError`.
 
-Every setter raises `ValueError` for a value outside its list, before anything is written.
+Every setter raises `ValueError` for a value outside its list, before anything is written. Every write stops the keyboard for about a second, so the setters that read first write nothing when the value is already set; `fill()`, `reset_layer()`, `set_macros()`, `restore()` and the raw setters always write (see [Limitations](limitations.md)).
 
 The settings block layout is in [docs/protocol.md](protocol.md#settings-block). With `settings()` you can change several fields in one write:
 

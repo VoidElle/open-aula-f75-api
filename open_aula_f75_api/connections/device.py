@@ -77,11 +77,15 @@ class _Device:
         return self._factory_reset(mode)
 
     def update(self, change: Callable[[list[int]], object]) -> None:
-        """Read the settings block, apply `change(data)` in place, write it back and verify it."""
+        """Read the settings block, apply `change(data)` in place, write it back and verify it. Nothing is written
+        when the change leaves the block as it was: every write stops the keyboard for about a second."""
         data = self.get_basic()
         if not valid(data):
             raise AulaError("could not read settings")
+        before = list(data)
         change(data)
+        if data == before:
+            return
         if not valid(data):
             raise AulaError("refusing to write a malformed settings block")
         if not self.set_basic(data):
@@ -152,17 +156,21 @@ class _Device:
         return tuple(self._color_table()[o : o + 3])
 
     def set_effect_color(self, effect: int, rgb: Sequence[int]) -> None:
-        """Set an effect's own color; it shows once set_effect_multicolor(effect, False)."""
+        """Set an effect's own color; it shows once set_effect_multicolor(effect, False). Nothing is written when the
+        effect already has that color."""
         o = _color_offset(effect)
         rgb = _rgb(rgb)
         data = self._color_table()
+        if data[o : o + 3] == rgb:
+            return
         data[o : o + 3] = rgb
         if not self.set_color_table(data):
             raise AulaError("write failed or read-back differs")
 
     def set_color(self, rgb: Sequence[int], brightness: int | None = None) -> None:
-        """Light the whole keyboard in one color: the driver's "always on" effect with its own color. Two verified
-        writes: the color first, so the old color never shows, then effect, color flag and brightness in one block."""
+        """Light the whole keyboard in one color: the driver's "always on" effect with its own color. At most two
+        verified writes, each skipped when it would change nothing: the color first, so the old color never shows,
+        then effect, color flag and brightness in one block."""
         rgb = _rgb(rgb)
         if brightness is not None:
             _check(brightness, BRIGHTNESS_LEVELS, "brightness")
@@ -195,12 +203,15 @@ class _Device:
 
     def set_key_colors(self, colors: dict[str, Sequence[int]]) -> None:
         """Set the custom effect's color of the keys in {key name: (r, g, b)}; the others keep theirs.
-        The colors show with set_light_effect(277)."""
+        The colors show with set_light_effect(277). Nothing is written when every key already has its color."""
         planes = self.get_key_planes()
         if not planes:
             raise AulaError("could not read the per-key colors")
+        before = list(planes)
         for name, rgb in colors.items():
             _set_key(planes, name, rgb)
+        if planes == before:
+            return
         if not self.set_key_planes(planes):
             raise AulaError("write failed or read-back differs")
 
@@ -228,13 +239,17 @@ class _Device:
 
     def remap(self, layer: int, key: str, value: int | str) -> None:
         """Make `key` (a name from KEYS) send `value` on a layer: a name such as "B", "LCTRL+C", "MUTE",
-        "MOUSE_LEFT", a macro_key(), or a raw 4-byte value. Writes the whole layer."""
+        "MOUSE_LEFT", a macro_key(), or a raw 4-byte value. Writes the whole layer, unless the key already sends
+        `value`."""
         if key not in KEYS:
             raise ValueError(f"unknown key {key!r}; valid: {list(KEYS)}")
         value = key_value(value)
         data = self._keymap(layer)
         p = KEYS[key][0]
-        data[p - 8 : p - 4] = value.to_bytes(4, "big")
+        new = list(value.to_bytes(4, "big"))
+        if data[p - 8 : p - 4] == new:
+            return
+        data[p - 8 : p - 4] = new
         if not self.set_keymap(layer, data):
             raise AulaError("write failed or read-back differs")
 

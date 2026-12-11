@@ -17,7 +17,7 @@
 Python API library to read and change the settings of the **AULA F75** keyboard over USB, the 2.4G dongle or Bluetooth. It was built for macOS: the official software runs only on Windows, and the web driver only in Chrome or Edge. It sends the same commands as that driver, from which the protocol was reconstructed, and uses [hidapi](https://github.com/libusb/hidapi), so it should also run on Windows and Linux.
 
 > [!WARNING]
-> **Take a backup before changing anything.** [`examples/backup_restore.py`](examples/backup_restore.py) saves the settings block, the color table, the per-key colors and the 3 keymap layers and the macro table, and saves nothing if any part cannot be read. Back up and restore over any connection (over Bluetooth it takes many minutes). The high-level methods change only the requested field and verify the result by reading it back.
+> **Take a backup before changing anything.** [`examples/backup_restore.py`](examples/backup_restore.py) saves the settings block, the color table, the per-key colors and the 3 keymap layers and the macro table, and saves nothing if any part cannot be read. Back up and restore over any connection (over Bluetooth it takes many minutes). The high-level methods change only the requested field and verify the result by reading it back, and they write nothing when the value is already set: every write stops the keyboard for about a second.
 
 ## What works ✨
 
@@ -54,6 +54,7 @@ The F75 Max, the ISO versions and other AULA keyboards (F87, F99) appear in the 
 
 ## Limitations (read this first) 🚨
 
+- **Every write stops the keyboard for about a second,** lights and key presses, even when nothing changes. Setters that read first skip writes that change nothing.
 - **Bluetooth is slow:** same API, but a full read takes seconds to minutes, and a backup about 11 min.
 - **Writes are refused unless the device UUID is the F75's** (`connect(check_model=False)` skips the check).
 - **Layer 0 always keeps a Fn key:** a keymap write that would remove the last one is refused.

@@ -628,3 +628,47 @@ def test_layer_0_keeps_a_fn_key(make):
         kb.remap(0, "RCTRL", "B")
     kb.reset_layer(0)
     assert kb.keymap(0)["FN"] == "FN"
+
+
+# Writes that change nothing: every write stops the keyboard for about a second, also an identical one
+
+UNCHANGED = [
+    lambda kb: kb.set_win_lock(bool(kb.h.mem["settings"][15])),
+    lambda kb: kb.set_effect_brightness(3, kb.h.mem["settings"][62]),
+    lambda kb: kb.set_light_effect(kb.h.mem["settings"][9] * 256 + kb.h.mem["settings"][10]),
+    lambda kb: kb.set_settings(kb.settings()),
+    lambda kb: kb.set_effect_color(1, kb.get_effect_color(1)),
+    lambda kb: kb.set_key_color("ESC", kb.get_key_colors()["ESC"]),
+    lambda kb: kb.remap(1, "F10", kb.keymap(1)["F10"]),
+]
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+@pytest.mark.parametrize("setter", UNCHANGED)
+def test_unchanged_setters_write_nothing(make, setter):
+    kb = make()
+    setter(kb)
+    assert not sent(kb)
+
+
+def settings_and_color_writes(kb):
+    usb = isinstance(kb, aula.Usb)
+    writes = (len(sent(kb, 0x04 if usb else 4)), len(sent(kb, 0x0A if usb else 9)))
+    kb.h.features.clear() if usb else kb.h.writes.clear()
+    return writes
+
+
+@pytest.mark.parametrize("make", [usb, dongle, ble])
+def test_set_color_writes_only_what_changes(make):
+    kb = make()
+    kb.set_color((1, 2, 3), brightness=9)
+    settings, colors = settings_and_color_writes(kb)
+    assert settings and colors
+    kb.set_color((1, 2, 3), brightness=9)  # already shown: nothing
+    assert settings_and_color_writes(kb) == (0, 0)
+    kb.set_color((1, 2, 4))  # only the color: the settings block is already right
+    settings, colors = settings_and_color_writes(kb)
+    assert not settings and colors
+    kb.set_color((1, 2, 4), brightness=3)  # only the brightness: the color table is already right
+    settings, colors = settings_and_color_writes(kb)
+    assert settings and not colors
